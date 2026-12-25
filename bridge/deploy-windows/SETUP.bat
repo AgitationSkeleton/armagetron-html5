@@ -105,7 +105,10 @@ rem (fails harmlessly if the DNS record already exists)
 echo.
 echo === 6/7 starting the relay and the tunnel under pm2
 call "%PM2%" delete armarelay >nul 2>&1
-call "%PM2%" start "%NODE%" --name armarelay --interpreter none --cwd "%CD%" -- "%CD%\relay.mjs" --port %PORT%
+rem UPDATE-RELAY.bat installs the relay as armarelay.mjs too (in case relay.mjs is locked)
+set "ENTRY=relay.mjs"
+if exist "armarelay.mjs" set "ENTRY=armarelay.mjs"
+call "%PM2%" start "%NODE%" --name armarelay --interpreter none --cwd "%CD%" -- "%CD%\%ENTRY%" --port %PORT%
 if errorlevel 1 goto :startfail
 call "%PM2%" delete armatunnel >nul 2>&1
 call "%PM2%" start "%CF%" --name armatunnel --interpreter none -- tunnel run --url http://127.0.0.1:%PORT% %TUNNEL%
