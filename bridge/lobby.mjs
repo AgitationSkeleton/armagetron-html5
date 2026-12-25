@@ -21,6 +21,7 @@
 // "Same network" is the public address the relay sees: the same IPv4 address,
 // or the same /64 for IPv6. A room code joins from anywhere, but the link is
 // direct and has no STUN or TURN server, so it only connects on one network.
+import crypto from 'node:crypto';
 import { bucket } from './limits.mjs';
 
 export const LOBBY_LIMITS = Object.freeze({
@@ -31,6 +32,10 @@ export const LOBBY_LIMITS = Object.freeze({
   messagesPerSecond: 40, // signalling is bursty (ICE candidates), but small
   messageBurst: 120,
   nameChars: 32,
+  // Joins one network may try: a burst, then this many a minute.
+  // A code is four of 24 letters, so guessing one blind takes ~10,000 tries.
+  joinTriesPerMinute: 10,
+  joinTryBurst: 10,
 });
 
 // The public address -> the network it stands for.
@@ -51,8 +56,18 @@ export function networkOf(ip) {
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O
 const cleanName = (s, n) => String(s || '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, n);
 
-export function createLobby({ limits = {}, log = () => {}, random = Math.random } = {}) {
+// Room codes come from the crypto generator: Math.random can be predicted from
+// the codes it has already handed out.
+const cryptoRandom = () => crypto.randomInt(0, 2 ** 32) / 2 ** 32;
+
+export function createLobby({ limits = {}, log = () => {}, random = cryptoRandom } = {}) {
   const L = { ...LOBBY_LIMITS, ...limits };
+  const joinTries = new Map(); // network -> bucket of wrong-code tries
+  const tryJoin = (net) => {
+    if (joinTries.size > 10_000) joinTries.clear(); // bounded memory; a reset only forgives
+    if (!joinTries.has(net)) joinTries.set(net, bucket(L.joinTriesPerMinute / 60, L.joinTryBurst));
+    return joinTries.get(net).take(1);
+  };
   const lobbies = new Map();   // code -> { code, name, host, net, players, peers: Map(id -> ws) }
   let nextPeer = 1;
 
@@ -107,6 +122,9 @@ export function createLobby({ limits = {}, log = () => {}, random = Math.random 
       }
       if (m.t === 'join') {
         if (ws.hosting || ws.lobby) return send(ws, { t: 'error', msg: 'already in a lobby' });
+        // Every try costs one, right or wrong: if only wrong ones did, an
+        // empty bucket would still tell a right guess from a wrong one.
+        if (!tryJoin(net)) return send(ws, { t: 'error', msg: 'too many tries, wait a minute' });
         const lobby = lobbies.get(String(m.code || '').toUpperCase());
         if (!lobby) return send(ws, { t: 'error', msg: 'no game with that code' });
         if (lobby.peers.size >= L.peersPerLobby) return send(ws, { t: 'error', msg: 'that game is full' });

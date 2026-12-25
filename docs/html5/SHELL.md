@@ -39,6 +39,7 @@ and fade back in when it ends.
 | Camera | Near, normal or far (the stock distances times 0.55, 0.8 or 1) |
 | Look | Film (the default, `SOLID_RENDER 1`: Solid models, textures and arcade sounds) or Stock Armagetron (stock models, textures and sounds); see [LOOK.md](LOOK.md) |
 | Minimap | Off or a corner (`MINIMAP`, `MINIMAP_POS`), and a size (`MINIMAP_SIZE`) |
+| Title screen | Bots playing (the default) or an empty arena |
 | Screensaver | Manual only, or after 1, 3 or 10 idle minutes at the main menu |
 | Name, colour | `PLAYER_1`, `COLOR_R_1` / `COLOR_G_1` / `COLOR_B_1` |
 | Relay | Saved, and added as `?bridge=` (the page restarts once to pick it up) |
@@ -127,6 +128,71 @@ trail in its cycle's colour, and a pointer for each living cycle; your own point
 outlined in white. North is up. The map keeps the arena's proportions, so any map size
 fits its square.
 
+## The title screen and arenas
+
+Behind the menus, four bots play the screensaver's match while player 1 watches
+(`BACKDROP`, web/page/shell-ui.js). Nothing is written over it: no HUD, minimap, chat,
+kill feed or names over the cycles (`FADEOUT_NAME_DELAY 0`). The arena changes every 75
+seconds, from the next round. Settings > Title screen turns it off (Empty arena).
+`AA_SHELL.state()` reports 1 while it runs, as at the menus.
+
+Any start leaves that match first: `aa_web_shell_play` during a game ends the game,
+holds the config lines queued after it, and starts once the game is gone
+(src/tron/gServerFavorites.cpp). `aa_web_shell_games()` counts starts, so the page can
+tell the bot match from the game asked for next. "Starting..." covers the wind-down.
+
+DEATHMATCH and CLASSIC open a screen that asks for the arena, its size (Small, Medium,
+Large, Huge: `SP_SIZE_FACTOR` -4 to -1), the bots, the time limit and the score to win.
+Each mode saves its own choices. Split screen asks for the arena and size too.
+Hosting a local game offers the presets only.
+
+The arenas are web/page/arenas.js: the classic square and seven presets with walls
+(Pillars, Crossroads, Core, Halls, Rings, Islands, Gates), plus Random, which builds a
+new layout from a seed: an outline, a centre piece and pieces mirrored across both axes.
+Walls are solid: a map wall is a line with no thickness, so every open line (a bar, a
+corner, an arc) is written as the outline of a box 10 units wide around it.
+Spawns go where nothing is close and the way ahead is clear, spread as far apart as they
+go. Each arena is written as a map file under /data/resource/Armagetron_HTML5/arena/ and
+picked with `MAP_FILE`. The arena screen previews the layout, and Random plays the
+layout shown (NEW LAYOUT rolls another). Checked by web/tools/title-backdrop-gate.steps.
+
+## Multiplayer, rooms and scores
+
+Laid out like ShareDoom's. The main menu has MULTIPLAYER and SCORES. MULTIPLAYER offers:
+
+- Host a game
+- Join by code
+- Find game
+- LAN, and Bluetooth in the Android app
+- Vio's Arcade: joins the Vio's Arcade dedicated server straight away, through the relay (the legacy path)
+- Split screen
+
+Rooms live on the game server (server/, a Cloudflare Worker at tronserver.viosarcade.xyz;
+server/README.md). The page side is web/page/online.js.
+
+- **Host a game:** a room name, privacy (public, password, invite only) and the start rule
+  (everyone ready, or the host decides).
+- **Find game:** one card per room. Each card shows a cycle icon per place, in the rider's
+  colour or team colour; bots are dimmed and open places are outlines.
+- **The room:** players, chat, the game (an arena picture, mode, arena, size, bots, limits,
+  privacy; the host edits), the code with COPY LINK (`?room=CODE`), and START / READY /
+  JOIN THE GAME / LEAVE ROOM.
+- **The game:** the host's own game hosts the match (`aa_web_shell_play(3)`). The room relays
+  every datagram (web/page/lan.js, the 'room' link). In a game the host's engine sends its
+  roster (`aa_web_lobby_players`) every 2 s, so the list shows live colours, teams and bots.
+
+Scores: match results and kills/deaths, with KDR, by week or all time. The page reads kills,
+deaths and the match winner from the ladder log (`CONSOLE_LADDER_LOG 1`) and records its own
+player with a one-use token from the server.
+
+- Offline matches record the page's own player.
+- In a room, the host's game sees every kill. The host sends the results, and each page
+  records its own player.
+- Only players with a name set in Settings are recorded.
+
+Checked by web/tools/online-room-gate.steps: two pages, one of them in an iframe on another
+origin.
+
 ## Screensaver
 
 Two bots at full strength duel round after round while player 1 spectates
@@ -165,12 +231,62 @@ button in each lower corner shows where the turns are. BRAKE sits above the righ
 (it holds the down arrow), and VIEW above the left one switches first/third person
 (`aa_web_pad`, bit 64). These controls show only while your cycle is alive.
 
-**Always landscape.** Phones play sideways only. The Android app is locked that way
-(`sensorLandscape` in AndroidManifest.xml and MainActivity.java). A browser is asked to
-lock in full screen (`screen.orientation.lock`), the only place a browser allows it; held
-upright without a lock, the page covers itself with "TURN YOUR PHONE SIDEWAYS" until it
-is turned. The old portrait layout (the pad under a square view) is still there behind
-`?layout=portrait`, for the touch gates. Checked headless by web/tools/landscape-gate.steps.
+**Portrait** is the Game Boy layout again: the picture on top and a pad below it. In menus
+the pad is the cross with Enter and Esc; while you drive it becomes two big halves (left
+turns left, right turns right), a hold-to-brake bar and a small esc. Holding the picture
+looks around.
+
+**The layout follows the phone.** Turn it and the page switches between portrait and
+landscape at once, with no reload and no "turn your phone" cover. The game reads the
+picture's shape once, when it starts, so turning only moves the picture: a game started
+upright keeps its square (centred between the corner buttons when sideways), one started
+sideways keeps its wide picture (above the pad when upright; `AALayout.pictureBox`). The
+menu up/down arrows on the right edge are gone (our menus take taps, and a tap on the
+picture picks a row of the game's own menus), and so is the layout button.
+`?layout=portrait|landscape` still forces a layout, for the gates. Checked headless by
+web/tools/landscape-gate.steps.
+
+## Touch controls
+
+**Who gets them.** The page shows touch controls on a phone or tablet: the Android app, a
+finger as the main pointer (`(hover: none) and (pointer: coarse)`), a phone or tablet
+browser (Android, iPhone, iPad, iPadOS's desktop user agent with touch points), or a touch
+screen with no mouse at all. A touchscreen laptop with a trackpad does not get them.
+`?touch=1` / `?touch=0` still override everything (`AALayout.decideTouch`, tests in
+web/test/layout.test.mjs).
+
+**Settings > Touch** (shown on touch devices only, laid out like ShareDoom's Touch
+Controls screen; saved as `h5.*`, web/page/touch-prefs.js). Every change applies at once,
+in a menu or mid-round:
+
+| Setting | Key | Choices |
+|---|---|---|
+| Touch controls | `h5.touch` | On touch screens (default), Always, Off |
+| Layout | `h5.orient` | Follow the phone (default), Always portrait, Always landscape |
+| Steering | `h5.tscheme` | Screen halves (default), Buttons only, Swipe, Pad |
+| Brake button | `h5.tbrake` | On (default), Off |
+| Button size | `h5.tsize` | Small, Medium (default), Large (landscape buttons) |
+| Controls opacity | `h5.topacity` | 20, 40, 60, 80, 100 % (default) |
+
+Steering schemes:
+
+- **Screen halves**: landscape, each half of the screen turns that way and the round
+  buttons show where; portrait, the driving pad's two halves. What the page always did.
+- **Buttons only**: landscape, only the round buttons turn and the rest of the screen does
+  nothing (no turn from a stray thumb); portrait, the driving pad as above.
+- **Swipe**: a stroke left or right anywhere turns once; carried on twice as far it turns
+  again (a U-turn), and a stroke down holds the brake until the finger lifts or strokes
+  back up (`AATouchInput.swipeMove`). Landscape uses the whole screen under the buttons;
+  portrait turns the two halves into one stroke area above the brake bar.
+- **Pad**: landscape, ◀ ▶ side by side in the lower left with BRAKE under them, VIEW in the
+  lower right; portrait, the Game Boy cross and Enter/Esc stay while you drive.
+
+**Always portrait / landscape** keeps that layout however the phone is held; the Android
+app also locks the screen that way through `AAOrientation` (MainActivity.java, kept for the
+next start) and a browser in full screen through `screen.orientation.lock`. Touch
+controls Off on a phone hides the layer at once; Always on a computer reloads the page,
+because the controls are built only when the page loads on a touch device or with the
+setting on. Checked headless by web/tools/touch-settings-gate.steps (not on real phones).
 
 **Settings on a short screen** use two columns with tighter rows and type, so a phone
 held sideways shows every setting without scrolling. Settings still scroll if a screen

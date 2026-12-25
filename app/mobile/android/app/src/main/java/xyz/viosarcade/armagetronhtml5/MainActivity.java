@@ -6,6 +6,7 @@ import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
 import androidx.core.view.WindowCompat;
@@ -16,8 +17,12 @@ import com.getcapacitor.BridgeActivity;
 
 // The game on the whole screen: status and navigation bars hidden, back for a
 // moment with a swipe from the edge; the screen stays on while the app is open.
-// Always sideways, either way up (android:screenOrientation="sensorLandscape" in
-// AndroidManifest.xml, and again here): the page plays in its landscape layout.
+// Either way round: the page has a portrait layout (the touch pad under the
+// picture) and a landscape one, and follows the phone as it turns
+// (web/shell.html, "THE LAYOUT FOLLOWS THE PHONE"). The device decides unless
+// the player picks one in Settings > Touch > Layout: the page then calls
+// AAOrientation.lock("landscape" | "portrait" | "auto"), which is kept and
+// applied again before the page loads on the next start.
 //
 // Gamepads (USB, Bluetooth): the page reads them with the Gamepad API, which
 // Android's WebView feeds from the key and joystick events it receives.
@@ -29,16 +34,32 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        applyOrientation(getSharedPreferences("aa", MODE_PRIVATE).getString("orient", "auto"));
         immersive();
         // Local games over Bluetooth (LocalBluetooth.java, web/page/lan.js)
         WebView web = bridge != null ? bridge.getWebView() : null;
         if (web != null) {
+            web.addJavascriptInterface(new OrientationBridge(), "AAOrientation");
             bluetooth = new LocalBluetooth(this, web);
             web.addJavascriptInterface(bluetooth, "AABluetooth");
             // ... and over the Wi-Fi with no relay (LocalUdp.java)
             lanUdp = new LocalUdp(this, web);
             web.addJavascriptInterface(lanUdp, "AALanUdp");
+        }
+    }
+
+    private void applyOrientation(String o) {
+        int r = "landscape".equals(o) ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+              : "portrait".equals(o) ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+              : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+        setRequestedOrientation(r);
+    }
+
+    private class OrientationBridge {
+        @JavascriptInterface
+        public void lock(final String o) {
+            getSharedPreferences("aa", MODE_PRIVATE).edit().putString("orient", o).apply();
+            runOnUiThread(() -> applyOrientation(o));
         }
     }
 

@@ -69,15 +69,26 @@ What bounds everybody, token or not, are the limits in `limits.mjs`:
 
 | limit | default | on breach |
 |---|---|---|
-| connections from one client IP | 4 | 429 |
-| connections in total | 200 | 503 |
+| connections from one client IP (an IPv6 /64 counts as one) | 4 | 429 |
+| connections in total, lobby connections included | 200 | 503 |
 | UDP sockets per connection | 8 | ERROR frame |
+| UDP socket binds per connection | 1 a second, burst 16 | ERROR frame |
+| WebSocket message size | 7 + 255 + 65507 bytes | connection closed (1009) |
+| bytes waiting for a page that does not read | 1 MB | further datagrams dropped |
+| lobby joins per network | 10 a minute, burst 10 | lobby error |
 | datagrams sent per second, per connection | 200, burst 600 | dropped silently, counted in the log |
 | bytes sent per second, per connection | 100 kB, burst 300 kB | dropped silently, counted in the log |
 | new destinations per minute, per connection | 300 | ERROR frame, and the name is never resolved |
 
 The burst and destination figures are sized for the in-game server browser,
 which pings every listed server (~140) at once.
+
+Replies are passed to the page only from an address and port that connection
+sent to on that socket; anything else arriving at the relay's UDP port is
+dropped. With `BRIDGE_ALLOW_SERVERS` set, a destination is resolved only when
+it is a listed name or a dotted IPv4 address, so clients cannot make the relay
+look up names of their choosing. Log lines a client can cause are rate limited
+(5 a second, burst 50; the next line says how many were held back).
 
 Behind a proxy, set **`BRIDGE_CLIENT_IP_HEADER`** to the header carrying the
 player's address (`Fly-Client-IP` on Fly), or every player shares the proxy's

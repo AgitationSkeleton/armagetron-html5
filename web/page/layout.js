@@ -14,17 +14,42 @@
 var AALayout = (function () {
   'use strict';
 
-  // Is the primary input a finger? ?touch=1 / ?touch=0 win (a harness under
-  // device emulation, or a visitor on a device the media query gets wrong);
-  // otherwise '(hover: none) and (pointer: coarse)', which a touchscreen
-  // laptop answers false to. coarse: that query's answer, or an Error if
-  // matchMedia threw. Returns { on, why } for the [TOUCH] line.
-  var decideTouch = function (search, coarse) {
-    var q = new URLSearchParams(search).get('touch');
-    if (q === '1') return { on: true,  why: '?touch=1' };
-    if (q === '0') return { on: false, why: '?touch=0' };
+  // IS THIS A PHONE OR A TABLET? Asked once, at load. In order:
+  //   ?touch=1 / ?touch=0       a harness under device emulation, or a visitor
+  //                             on a device the checks below get wrong
+  //   Settings > Touch controls more.pref 'on' / 'off' (h5.touch); 'auto' asks
+  //                             the device:
+  //   the Android app           more.app (https://localhost in Capacitor)
+  //   a finger first            '(hover: none) and (pointer: coarse)' (coarse);
+  //                             a touchscreen laptop answers false
+  //   a phone or tablet browser more.ua: Android, iPhone, iPad, iPod, Mobile;
+  //                             iPadOS says Macintosh, but with touch points
+  //   only a touch screen       more.anyCoarse and not more.anyFine (a tablet
+  //                             whose primary-pointer answer is off)
+  // coarse: the first query's answer, or an Error if matchMedia threw.
+  // Returns { on, why, device }: on = show the touch controls now, device =
+  // what 'auto' would say (the page builds the controls when either is true,
+  // so the setting can turn them on and off without a reload).
+  var MOBILE_UA = /Android|iPhone|iPad|iPod|Mobile|Silk|Kindle/i;
+  var deviceTouch = function (coarse, more) {
+    if (more.app) return { on: true, why: 'android app' };
+    if (coarse === true) return { on: true, why: 'media query -> true' };
+    var ua = String(more.ua || '');
+    if (MOBILE_UA.test(ua)) return { on: true, why: 'mobile browser' };
+    if (/Macintosh/.test(ua) && (more.maxTouchPoints | 0) > 1) return { on: true, why: 'iPad' };
+    if (more.anyCoarse === true && more.anyFine === false) return { on: true, why: 'touch screen, no mouse' };
     if (typeof coarse !== 'boolean') return { on: false, why: 'matchMedia threw: ' + coarse };
-    return { on: !!coarse, why: 'media query -> ' + !!coarse };
+    return { on: false, why: 'media query -> false' };
+  };
+  var decideTouch = function (search, coarse, more) {
+    more = more || {};
+    var q = new URLSearchParams(search).get('touch');
+    if (q === '1') return { on: true,  why: '?touch=1', device: true };
+    if (q === '0') return { on: false, why: '?touch=0', device: false };
+    var d = deviceTouch(coarse, more);
+    if (more.pref === 'on')  return { on: true,  why: 'setting: on (device: ' + d.why + ')',  device: d.on };
+    if (more.pref === 'off') return { on: false, why: 'setting: off (device: ' + d.why + ')', device: d.on };
+    return { on: d.on, why: d.why, device: d.on };
   };
 
   // ?layout=portrait or ?layout=landscape, else null.
@@ -33,11 +58,23 @@ var AALayout = (function () {
     return (v === 'portrait' || v === 'landscape') ? v : null;
   };
 
-  // GAME BOY = a touch device in portrait when the game starts, or told to be
-  // by ?layout=portrait; ?layout=landscape is the full layout however the
-  // phone is held. A desktop never gets it.
+  // GAME BOY = a touch device held upright, or told to be by ?layout=portrait
+  // or Settings > Touch layout; landscape is the full layout however the phone
+  // is held. A desktop never gets it. Asked again on every rotation.
   var decideGameboy = function (touch, layout, portrait) {
     return !!touch && (layout ? layout === 'portrait' : !!portrait);
+  };
+
+  // THE PICTURE IN THE GAME BOY LAYOUT, in CSS px: as wide as the screen, at
+  // most 60 % of its height so the pad keeps the rest, in the backing store's
+  // shape (aspect = width / height). The shape is the one the game started
+  // with -- square when it started upright, wide when it started sideways --
+  // because the game reads it once at main(); turning the phone changes only
+  // where the picture sits. Returns { w, h }.
+  var pictureBox = function (vw, vh, aspect) {
+    if (!(aspect > 0)) aspect = 1;
+    var w = Math.min(vw, Math.floor(vh * 0.6 * aspect));
+    return { w: Math.max(1, Math.floor(w)), h: Math.max(1, Math.floor(w / aspect)) };
   };
 
   // Which way up is the viewport: its own width and height first, and the
@@ -92,5 +129,5 @@ var AALayout = (function () {
   };
 
   return { decideTouch: decideTouch, layoutParam: layoutParam,
-           decideGameboy: decideGameboy, isPortrait: isPortrait, canvasSize: canvasSize };
+           decideGameboy: decideGameboy, pictureBox: pictureBox, isPortrait: isPortrait, canvasSize: canvasSize };
 })();

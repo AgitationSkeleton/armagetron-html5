@@ -10,6 +10,9 @@
 //     same network, hands out room codes and passes the WebRTC offer, answer
 //     and ICE candidates. No STUN or TURN server is used, so a link only forms
 //     on one local network.
+//   * Online rooms (web/page/online.js): the game server's room, a Durable
+//     Object, relays the datagrams over each page's room WebSocket, framed
+//     [peer][datagram] (server/src/room.js); the host is peer 0.
 //   * Bluetooth: in the Android app only, through its AABluetooth bridge
 //     (MainActivity.java): an RFCOMM socket per joiner, carrying the same
 //     datagrams length-prefixed.
@@ -32,6 +35,7 @@ var AALan = (function () {
   var handles = [];       // the game's bound sockets, oldest first
   var peers = {};         // 'p2p-...' -> { send(bytes), close(), handle, port }
   var lobby = null;       // the lobby WebSocket
+  var roomSend = null;    // an online room: function (peer, bytes)
   var code = null;
   var listeners = {};
   var log = function (s) { try { console.log('[LAN] ' + s); } catch (e) { /* no console */ } };
@@ -70,6 +74,7 @@ var AALan = (function () {
     peers = {};
     if (lobby) { try { lobby.onclose = null; lobby.close(); } catch (e) { /* gone */ } }
     lobby = null;
+    roomSend = null;
     if (kind === 'bt' && window.AABluetooth) { try { window.AABluetooth.stop(); } catch (e) { /* bridge gone */ } }
     if (kind === 'udp' && window.AALanUdp) { try { window.AALanUdp.stop(); } catch (e) { /* bridge gone */ } }
     mode = null; kind = null; code = null;
@@ -225,6 +230,39 @@ var AALan = (function () {
         say(ws, { t: 'join', code: String(roomCode || '').trim().toUpperCase() });
       });
     });
+  };
+
+  // ---- online rooms (web/page/online.js) -----------------------------------------
+  var roomPeer = function (peer) {
+    return {
+      handle: undefined, port: undefined,
+      send: function (bytes) { if (roomSend) roomSend(peer, bytes); },
+      close: function () { /* the room's socket is online.js's */ },
+    };
+  };
+  // Host a room's game: every member's datagrams come as p2p-<their peer>.
+  var hostRoom = function (send) {
+    reset();
+    roomSend = send;
+    mode = 'host'; kind = 'room';
+    log('hosting an online room');
+    emit('state');
+  };
+  // Join a room's game: the host is p2p-host, peer 0.
+  var joinRoom = function (send) {
+    reset();
+    roomSend = send;
+    mode = 'join'; kind = 'room';
+    peers['p2p-host'] = roomPeer(0);
+    log('joining an online room');
+    emit('state');
+  };
+  // A datagram from the room: [peer][datagram] already split.
+  var roomPacket = function (peer, bytes) {
+    if (kind !== 'room') return;
+    var name = mode === 'host' ? 'p2p-' + peer : 'p2p-host';
+    if (mode === 'host' && !peers[name]) peers[name] = roomPeer(peer);
+    receive(name, bytes);
   };
 
   // The host tells the lobby how many are playing, for the list.
@@ -386,6 +424,7 @@ var AALan = (function () {
     active: active, attach: attach, bound: bound, closed: closed, send: send, attached: false,
     // the menus' side
     hostWifi: hostWifi, listWifi: listWifi, joinWifi: joinWifi, players: players, stop: stop,
+    hostRoom: hostRoom, joinRoom: joinRoom, roomPacket: roomPacket,
     btAvailable: btAvailable, btHost: btHost, btScan: btScan, btJoin: btJoin, bt: btEvent,
     udpAvailable: udpAvailable, hostUdp: hostUdp, listUdp: listUdp, joinUdp: joinUdp, udp: udpEvent,
     udpInfo: function () { return udpInfo; },

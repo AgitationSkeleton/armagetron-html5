@@ -76,7 +76,9 @@ The script stages the web client, runs `cap sync android`, and runs
 
 - `capacitor.config.json` takes its `webDir` straight from `../build/web`.
 - `MainActivity.java`: immersive full screen, screen kept on, gamepad events focus the
-  WebView, locked sideways (`sensorLandscape`).
+  WebView. The orientation follows the phone (the page has a portrait and a landscape
+  layout) unless Settings > Touch > Layout picks one; the page passes it to
+  `AAOrientation.lock`, which the app keeps for the next start.
 - `LocalBluetooth.java` is window.AABluetooth, the Bluetooth half of local games
   (docs/html5/SHELL.md, "Local games"). It asks for the Bluetooth permissions when first
   used (`BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`, `BLUETOOTH_ADVERTISE`; location on Android

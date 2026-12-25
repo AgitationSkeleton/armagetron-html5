@@ -191,7 +191,12 @@
        phone is tilted back), and nothing on the page reshapes. The fallback is
        only for a page whose script never ran. */
     html.aa-gameboy body    { align-items:flex-start; }
-    html.aa-gameboy #canvas { width: var(--aa-square, min(100vw, 60vh)); }
+    /* Armagetron_HTML5: the layout now follows the phone as it turns (script:
+       "THE LAYOUT FOLLOWS THE PHONE"). The backing store keeps the shape the
+       game started with, so the picture's width is published too (--aa-picw,
+       AALayout.pictureBox): a game started sideways shows its wide picture
+       above the pad, one started upright its square. */
+    html.aa-gameboy #canvas { width: var(--aa-picw, var(--aa-square, min(100vw, 60vh))); }
     #overlay { position:fixed; inset:0; z-index:20; display:grid; place-content:center;
                gap:1rem; text-align:center; background:#111; }
     #status.error { color:#f77; max-width:32rem; }
@@ -243,7 +248,7 @@
        layers now share the page:
 
            (25 was #reloadchip, the "you rotated" notice; M9 removed it -- the
-            layout is chosen at start and the switch is #layoutbtn inside #touch.)
+            layout follows the phone, see "THE LAYOUT FOLLOWS THE PHONE".)
            20  #overlay     the loading indicator (removed when main() runs).
            10  #touch       the controls themselves, above the canvas.
 
@@ -281,7 +286,6 @@
     #tapzone { position:absolute; inset:0; }
     #touch:not(.aa-driving) .tz      { display:none; }
     #touch.aa-driving      #tapzone  { display:none; }
-    #touch.aa-driving      #touchpad { display:none; }
 
     /* THE TURN ZONES ARE HALF THE SCREEN EACH, and the size is the point. The
        whole game is two actions, so the correct target size is "as large as it
@@ -308,43 +312,72 @@
       border-radius:50%; border:.5vmin solid rgba(143,220,255,.55); background:rgba(0,18,32,.32);
       color:rgba(223,244,255,.8); font:700 4vmin Consolas, "Courier New", monospace; letter-spacing:.05em;
       box-shadow:0 0 2vmin rgba(69,224,255,.25); }
-    .tz::after { width:24vmin; height:24vmin; font-size:9vmin; }
+    .tz::after { width:calc(24vmin * var(--aa-tk, 1)); height:calc(24vmin * var(--aa-tk, 1));
+                 font-size:calc(9vmin * var(--aa-tk, 1)); }
     #tz-left::after  { content:'\25C0'; }
     #tz-right::after { content:'\25B6'; }
     .tz.aa-down::after, .tzb.aa-down { background:rgba(40,120,170,.55); border-color:#fff; color:#fff; }
-    .tzb { position:absolute; width:16vmin; height:16vmin; touch-action:none; user-select:none; }
-    #tz-brake { right:calc(8vmin + env(safe-area-inset-right, 0px)); bottom:calc(32vmin + env(safe-area-inset-bottom, 0px)); }
-    #tz-view  { left:calc(8vmin + env(safe-area-inset-left, 0px));  bottom:calc(32vmin + env(safe-area-inset-bottom, 0px)); font-size:3.2vmin; }
+    .tzb { position:absolute; width:calc(16vmin * var(--aa-tk, 1)); height:calc(16vmin * var(--aa-tk, 1));
+           font-size:calc(4vmin * var(--aa-tk, 1)); touch-action:none; user-select:none; }
+    #tz-brake { right:calc(8vmin * var(--aa-tk, 1) + env(safe-area-inset-right, 0px));
+                bottom:calc(32vmin * var(--aa-tk, 1) + env(safe-area-inset-bottom, 0px)); }
+    #tz-view  { left:calc(8vmin * var(--aa-tk, 1) + env(safe-area-inset-left, 0px));
+                bottom:calc(32vmin * var(--aa-tk, 1) + env(safe-area-inset-bottom, 0px)); font-size:calc(3.2vmin * var(--aa-tk, 1)); }
     #touch:not(.aa-driving) .tzb { display:none; }
     html.aa-gameboy .tzb { display:none !important; }
+    html.aa-nobrake #tz-brake { display:none; }
 
-    /* THE MENU PAD IS AT THE TOP CENTRE, and that is the deliberate part.
-       In landscape both thumbs live in the lower corners, so the top centre is
-       the one region a steering hand cannot reach by accident -- and it is the
-       one region of this game's screen that never holds anything the player has
-       to act on: the menus put their title there and the in-game HUD puts the
-       scores, speed and rubber gauges along the BOTTOM edge (see
-       docs/evidence/phase3-touch/synkey-05-boot2-round1-driving.png). It is
-       also symmetric, so it does not favour one hand. */
-    /* The strip has its own dark backdrop rather than four floating
-       translucent buttons, and that is legibility rather than decoration:
-       without it the buttons sit ON the menu title and neither is readable
-       (measured -- the first run of web/tools/touch-gate.steps put four ghost
-       rectangles across the words "Language Settings"). Occluding the title is
-       fine; smearing it is not. */
-    #touchpad { position:absolute; top:0; left:50%; transform:translateX(-50%);
-                display:flex; gap:.4rem; padding:.4rem;
-                background:rgba(0,0,0,.5); border-radius:0 0 .7rem .7rem; }
+    /* ---- Armagetron_HTML5: SETTINGS > TOUCH (web/page/touch-prefs.js) ----
+       --aa-to is the controls' opacity, --aa-tk the landscape buttons' size;
+       html.aa-scheme-* is how a turn is asked for (landscape, while driving):
+         halves   each half of the screen turns that way, the round buttons show
+                  where (the default, and what the page always did)
+         buttons  only the round buttons turn; the rest of the screen is dead
+         swipe    a stroke left or right anywhere turns (#swipezone), a stroke
+                  down holds the brake
+         pad      a cross in the lower left corner (#lpad): turns and brake
+       The Game Boy layout (portrait) reads the same classes below its own
+       rules (CSS "THE DRIVING PAD"). */
+    .tz::after, .tzb, #escbtn, #lpad, #pad .pad-btn, #dp-swipe { opacity:var(--aa-to, 1); }
+    html.aa-scheme-buttons .tz { top:auto; bottom:calc(4vmin + env(safe-area-inset-bottom, 0px));
+                                 width:auto; padding:0; }
+    html.aa-scheme-buttons #tz-left  { left:calc(4vmin + env(safe-area-inset-left, 0px)); }
+    html.aa-scheme-buttons #tz-right { right:calc(4vmin + env(safe-area-inset-right, 0px)); }
+    #swipezone, #lpad { display:none; }
+    html.aa-scheme-swipe .tz, html.aa-scheme-pad .tz { display:none !important; }
+    html.aa-scheme-swipe:not(.aa-gameboy) #touch.aa-driving #swipezone { display:block; }
+    #swipezone { position:absolute; inset:0; touch-action:none; }
+    #swipezone span { position:absolute; left:50%; top:calc(3vmin + env(safe-area-inset-top, 0px));
+      transform:translateX(-50%); color:rgba(223,244,255,.45); opacity:var(--aa-to, 1);
+      font:600 3vmin Consolas, "Courier New", monospace; letter-spacing:.06em; white-space:nowrap; }
+    html.aa-scheme-pad:not(.aa-gameboy) #touch.aa-driving #lpad { display:grid; }
+    /* the cross: the two turns side by side, the brake bar under both */
+    #lpad { position:absolute; --c:calc(19vmin * var(--aa-tk, 1)); gap:1.5vmin;
+            grid-template-columns:repeat(2, var(--c)); grid-template-rows:var(--c) calc(var(--c) * .5);
+            left:calc(4vmin + env(safe-area-inset-left, 0px)); bottom:calc(4vmin + env(safe-area-inset-bottom, 0px)); }
+    #lpad .tzb { position:static; width:auto; height:auto; border-radius:18%; font-size:calc(7vmin * var(--aa-tk, 1)); opacity:1; }
+    #lp-brake { grid-column:1 / -1; border-radius:2vmin !important; font-size:calc(3.4vmin * var(--aa-tk, 1)) !important; }
+    html.aa-nobrake #lpad { grid-template-rows:var(--c); }
+    html.aa-nobrake #lp-brake { display:none; }
+    /* the pad scheme: the cross has the brake, VIEW goes to the lower right */
+    html.aa-scheme-pad #tz-brake { display:none; }
+    html.aa-scheme-pad #tz-view { left:auto; right:calc(6vmin + env(safe-area-inset-right, 0px));
+                                  bottom:calc(6vmin + env(safe-area-inset-bottom, 0px)); }
+
+    /* Armagetron_HTML5: THE MENU UP/DOWN STRIP (#touchpad) IS GONE. Our own
+       menus (web/page/shell-ui.js) take taps directly, and between rounds the
+       picture's tap picks a row of the game's menus (aa_web_menu_tap), so the
+       two arrows on the right edge did nothing a player needed. Esc stays. */
     /* 3.4rem x 2.9rem is 54 x 46 CSS px, i.e. past the 44 px minimum touch
        target on both axes. On a 412 px-tall landscape phone the strip is 11%
        of the height, which is the price of the menus being usable at all. */
-    #touchpad button, #escbtn {
+    #escbtn {
       width:3.4rem; height:2.9rem; font:600 1.1rem/1 system-ui, sans-serif;
       color:#eee; background:rgba(255,255,255,.13);
       border:1px solid rgba(255,255,255,.32); border-radius:.5rem;
       touch-action:none; -webkit-tap-highlight-color:transparent;
     }
-    #touchpad button.aa-down, #escbtn.aa-down { background:rgba(255,255,255,.34); }
+    #escbtn.aa-down { background:rgba(255,255,255,.34); }
 
     /* ESCAPE IN THE TOP-LEFT CORNER -- INSET FROM IT, WHICH IS THE WHOLE
        CARE HERE. Android's back gesture is an edge swipe: a drag that STARTS
@@ -366,15 +399,8 @@
               top:calc(.6rem + env(safe-area-inset-top, 0px));
               left:calc(.6rem + env(safe-area-inset-left, 0px)); }
 
-    /* Armagetron_HTML5: KEEP THE MENU TITLE AND THE CONSOLE READABLE (landscape
-       only; the portrait pad is unchanged). The menu pad moves from the top centre,
-       where it covered the menu title, to a column at the middle of the right
-       edge: still out of the lower corners where the thumbs rest, and inset like
-       Esc so a tap starts outside Android's edge-gesture strip. In a round, Esc
-       moves to the top-right corner, off the console lines at the top left. */
-    html:not(.aa-gameboy) #touchpad {
-      top:50%; left:auto; right:calc(.6rem + env(safe-area-inset-right, 0px));
-      transform:translateY(-50%); flex-direction:column; border-radius:.7rem; }
+    /* Armagetron_HTML5: in a round (landscape), Esc moves to the top-right
+       corner, off the console lines at the top left. */
     html:not(.aa-gameboy) #touch.aa-driving #escbtn {
       left:auto; right:calc(.6rem + env(safe-area-inset-right, 0px));
       top:calc(3rem + env(safe-area-inset-top, 0px)); /* below the FPS readout */ }
@@ -428,7 +454,7 @@
       justify-items:center; align-items:center; align-items:safe center;
       padding: 0 4vw calc(.6rem + env(safe-area-inset-bottom, 0px));
       background:#111; }
-    html.aa-gameboy .tz, html.aa-gameboy #touchpad, html.aa-gameboy #escbtn { display:none !important; }
+    html.aa-gameboy .tz, html.aa-gameboy #escbtn { display:none !important; }
     html.aa-gameboy #tapzone { bottom:auto; height:var(--aa-square, 100vw); }
     #pad-cross { display:grid; grid-template-columns:repeat(3, var(--pad-cell)); grid-template-rows:repeat(3, var(--pad-cell)); gap:4px; }
     .pad-up    { grid-area:1 / 2; }
@@ -494,78 +520,36 @@
     #dp-esc { position:absolute; grid-area:auto; top:2px; right:0; width:48px; height:48px; min-width:0; min-height:0;
               font-size:.8rem; border-radius:50%; }
     @media (prefers-reduced-motion: reduce) { .pad-btn { transition:none; } }
+    /* Settings > Touch in the Game Boy layout. Halves and Buttons are the
+       driving pad above; Swipe turns the two halves into one stroke surface
+       (#dp-swipe, the brake bar stays); Pad keeps the Game Boy cross and
+       Enter/Esc while driving, as the first portrait pad did. Brake off drops
+       the bar (and the cross's down arrow in Pad). */
+    #dp-swipe { display:none; }
+    html.aa-scheme-swipe #dp-left, html.aa-scheme-swipe #dp-right { display:none; }
+    html.aa-scheme-swipe #dp-swipe { display:grid; grid-column:1 / -1; grid-row:1; place-items:center;
+      text-align:center; font-size:min(1rem, 4.2vw); line-height:1.6; color:#8fdcff; }
+    html.aa-nobrake #dp-brake { display:none; }
+    html.aa-gameboy.aa-nobrake #touch.aa-driving #drivepad { grid-template-rows:1fr; }
+    html.aa-gameboy.aa-scheme-pad #touch.aa-driving #drivepad { display:none; }
+    html.aa-gameboy.aa-scheme-pad #touch.aa-driving #pad-cross,
+    html.aa-gameboy.aa-scheme-pad #touch.aa-driving #pad-ab { display:grid; }
+    html.aa-nobrake.aa-scheme-pad #touch.aa-driving .pad-down { visibility:hidden; }
 
-    /* THE LAYOUT SWITCH (M9). One button, inside #touch so a desktop never
-       sees it, shown only while the game is NOT driving (a menu is up, or no
-       cycle is alive) -- the same .aa-driving class that hides the tap layer
-       in rounds hides this in rounds. It reloads the page with ?layout=
-       portrait|landscape, the other of the two, which costs a second or two in
-       a menu and nothing else; the choice rides on the URL for this visit and
-       is remembered nowhere, so no stored answer fights a later one. 44 px
-       both ways, the same floor as every other control here; top-right,
-       where neither layout puts anything (the strip is top-centre, Esc
-       top-left, the pad below the square). */
-    /* The icon is a screen outline that stands in the orientation the tap GOES
-       TO: upright in the full layout (tap = go portrait), turned on its side
-       under html.aa-gameboy (tap = go landscape). One <rect>, rotated about its
-       own centre, plus a static curved arrow that says "this rotates". Inline
-       SVG rather than a glyph: the arrows on the pad are U+25C0 and friends,
-       but there is no dependable single character for "rotate the screen", and
-       an emoji would arrive in the platform's colours instead of the pad's
-       cyan. currentColor ties it to the button's own colour. */
-    #layoutbtn svg { flex:none; }
-    #layoutbtn .lb-screen { transform-box:fill-box; transform-origin:center;
-                            transition:transform 140ms ease-out; }
-    html.aa-gameboy #layoutbtn .lb-screen { transform:rotate(90deg); }
-    @media (prefers-reduced-motion: reduce) { #layoutbtn .lb-screen { transition:none; } }
-    #layoutbtn { display:none; position:absolute; align-items:center; gap:.4rem;
-                 top:calc(.6rem + env(safe-area-inset-top, 0px));
-                 right:calc(.6rem + env(safe-area-inset-right, 0px));
-                 min-height:44px; min-width:44px; padding:.35rem; justify-content:center;
-                 color:#cfd3dc; background:rgba(0,0,0,.55);
-                 border:1px solid rgba(255,255,255,.3); border-radius:.5rem;
-                 font:600 .8rem/1.2 ui-monospace, Menlo, "Roboto Mono", monospace;
-                 -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
-    /* IN THE GAME BOY IT SITS BELOW THE PICTURE, NOT ON IT. Top-right is free
-       in the full layout (the strip is top-centre, Esc top-left), but in the
-       Game Boy the top of the screen IS the picture, and the button covered the
-       menu's own title there -- measured in the first run's pb-02-pad.png. The
-       black pad area below the square has room to spare: at 412x915 the pad
-       needs about 230 px of the 503 below the square, and the cross is centred
-       in what is left. --aa-square is the square's CSS side, the same number
-       the pad's own top edge uses. */
-    /* TOP-LEFT IN PORTRAIT, opposite the driving pad's esc. During a round the
-       driving pad's top strip has esc at its right end and nothing at its
-       left. When the round ends the Game Boy pad and this button come back;
-       top-right, it sat where esc had been, and a thumb going for esc
-       reloaded the page into the other layout. */
-    html.aa-gameboy #layoutbtn { top:calc(var(--aa-square, 100vw) + .5rem);
-                                 right:auto; left:calc(.6rem + env(safe-area-inset-left, 0px)); }
+    /* WHAT USED TO BE HERE: the layout switch (#layoutbtn, a reload into the
+       other layout) and, later, "TURN YOUR PHONE SIDEWAYS" (#aa-turn). The
+       layout follows the phone now, so neither has a job. */
     #aa-ime { position:fixed; left:0; top:0; width:1px; height:1px; opacity:0;
               font-size:16px; border:0; padding:0; z-index:-1; }
-    #touch:not(.aa-driving) #layoutbtn { display:inline-flex; }
-    /* Armagetron_HTML5: always landscape, so no layout switch unless a URL asked for a layout */
-    html:not(.aa-layout-url) #layoutbtn { display:none !important; }
-    /* held upright with no lock: ask to turn the phone (above everything) */
-    #aa-turn { display:none; }
-    html.aa-turn #aa-turn { display:flex; position:fixed; inset:0; z-index:100; background:#000;
-      color:#dff4ff; align-items:center; justify-content:center; flex-direction:column; gap:18px;
-      font:600 20px Consolas, "Lucida Console", monospace; letter-spacing:.08em; text-align:center; padding:24px; }
-    #aa-turn svg { width:72px; height:72px; }
-    /* ICON ONLY. The label span stays, because labelLayoutButton() keeps it
-       and the aria-label in step, but only the icon is shown; the aria-label
-       still names the layout the tap goes to. */
-    #layoutbtn-label { display:none; }
     /* ---- THE UPDATE CHIP (web/page/offline.js) --------------------------
        The installed app only, once a new deploy has downloaded in the
        background; shown only while a menu is up and no cycle is alive. Fixed
-       and outside #touch, so a desktop install gets it too. Top-right, next
-       to the layout button (44 px + gaps), and level with it in the Game Boy
-       layout, where that button sits below the picture. z-index 30: above the
+       and outside #touch, so a desktop install gets it too. Top-right, and
+       below the picture in the Game Boy layout. z-index 30: above the
        touch layer (10) and the overlay (20), under the ?diag readout (40). */
     #updatechip { position:fixed; z-index:30;
                   top:calc(.6rem + env(safe-area-inset-top, 0px));
-                  right:calc(.6rem + 44px + .5rem + env(safe-area-inset-right, 0px));
+                  right:calc(.6rem + env(safe-area-inset-right, 0px));
                   min-height:44px; padding:.35rem .8rem;
                   color:#04141a; background:#5ee7ff; border:0; border-radius:999px;
                   font:600 .85rem/1.2 system-ui, sans-serif;
@@ -620,10 +604,83 @@
     #h5shell #h5lan-code { width:9em; text-transform:uppercase; letter-spacing:.2em; }
     #h5shell #h5lan-code.h5-addr { width:13em; letter-spacing:.04em; }
     #h5shell:not(.h5-has-bt) .h5-bt { display:none; }
+    /* the title screen's bot match shows through a little more */
+    #h5shell.h5-backdrop { background:radial-gradient(ellipse at center, rgba(0,10,20,.38) 0%, rgba(0,0,0,.72) 80%); }
+    html.aa-gameboy #h5shell.h5-backdrop { background:rgba(0,0,0,.94); }
+    /* ---- online (web/page/online.js): ShareDoom's find-game cards and room panels ---- */
+    #h5shell .h5-screen[data-name="find"], #h5shell .h5-screen[data-name="room"],
+    #h5shell .h5-screen[data-name="scores"] { width:min(980px, 100%); }
+    #h5shell .h5-findbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
+    #h5shell .h5-findbar input { flex:1; min-width:120px; }
+    #h5shell #h5find-code, #h5shell #h5on-code { width:8.5em; flex:none; text-transform:uppercase; letter-spacing:.15em; }
+    #h5shell .h5-cards { display:flex; flex-direction:column; gap:8px; }
+    #h5shell .h5-card { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:4px 14px; text-align:left;
+                        padding:10px 12px; background:rgba(0,8,16,.85); }
+    #h5shell .h5-card.h5-sel { border-color:#fff; }
+    #h5shell .h5-card.h5-full .h5-count { color:#ff6b6b; }
+    #h5shell .h5-card .h5-l1 { color:#fff; font-size:16px; letter-spacing:.06em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    #h5shell .h5-card .h5-l2 { color:#ffd27a; font-size:13px; letter-spacing:0; }
+    #h5shell .h5-card .h5-l3 { color:#7f97aa; font-size:12px; letter-spacing:0; }
+    #h5shell .h5-card .h5-side { grid-row:1 / span 3; grid-column:2; display:flex; flex-direction:column; align-items:flex-end; gap:5px; }
+    #h5shell .h5-cycles { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:2px; max-width:300px; }
+    #h5shell .h5-cyc { width:26px; height:14px; display:block; }
+    #h5shell .h5-cyc.h5-bot { opacity:.6; }
+    #h5shell .h5-cyc.h5-dead { opacity:.35; }
+    #h5shell .h5-count { color:#dff4ff; font-size:13px; letter-spacing:0; }
+    #h5shell .h5-tags { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+    #h5shell .h5-tag { font-size:11px; letter-spacing:.06em; color:#0b1620; background:#8fdcff; padding:1px 5px; }
+    #h5shell .h5-tag.h5-warm { background:#ffb347; }
+    #h5shell .h5-room { display:grid; grid-template-columns:minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr); gap:16px; align-items:start; }
+    @media (max-width: 860px) { #h5shell .h5-room { grid-template-columns:1fr 1fr; } }
+    @media (max-width: 560px) { #h5shell .h5-room { grid-template-columns:1fr; } #h5shell .h5-card { grid-template-columns:1fr; } #h5shell .h5-card .h5-side { grid-row:auto; grid-column:1; align-items:flex-start; } #h5shell .h5-cycles { justify-content:flex-start; } }
+    #h5shell .h5-panel { border:1px solid rgba(143,220,255,.35); background:rgba(0,8,16,.7); padding:10px; }
+    #h5shell .h5-panel h3 { margin:0 0 8px; font-size:13px; letter-spacing:.14em; color:#8fdcff; font-weight:normal; }
+    #h5shell .h5-slot { --pc:#556; --pd:rgba(85,85,102,.18); display:flex; align-items:center; gap:8px; padding:5px 8px; margin:4px 0;
+                        border-left:4px solid var(--pc); background:linear-gradient(90deg, var(--pd), transparent); font-size:14px; }
+    #h5shell .h5-slot .h5-cyc { width:32px; height:17px; flex:none; }
+    #h5shell .h5-slot .h5-sname { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    #h5shell .h5-slot.h5-open .h5-sname { color:#5d7385; }
+    #h5shell .h5-slot .h5-tag { font-size:10px; }
+    #h5shell #h5room-chat { height:210px; overflow-y:auto; font-size:13px; line-height:1.45; letter-spacing:0; }
+    #h5shell #h5room-chat .h5-note { text-align:left; margin:0; }
+    #h5shell #h5room-chat b { color:#ffd27a; font-weight:normal; }
+    #h5shell #h5room-say { width:100%; box-sizing:border-box; margin-top:8px; }
+    #h5shell .h5-room .h5-grid label { margin:3px 0; font-size:13px; }
+    #h5shell .h5-room .h5-grid select:disabled { opacity:.65; }
+    #h5shell .h5-roomhead { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+    #h5shell .h5-roomhead h2.h5-title { margin:0; text-align:left; }
+    #h5shell #h5room-code { font-size:18px; letter-spacing:.25em; color:#fff; }
+    #h5shell .h5-scores { width:100%; border-collapse:collapse; font-size:13px; letter-spacing:0; }
+    #h5shell .h5-scores th { color:#8fdcff; font-weight:normal; text-align:right; padding:4px 8px; border-bottom:1px solid rgba(143,220,255,.35); }
+    #h5shell .h5-scores td { text-align:right; padding:4px 8px; border-bottom:1px solid rgba(143,220,255,.12); }
+    #h5shell .h5-scores th:nth-child(2), #h5shell .h5-scores td:nth-child(2) { text-align:left; }
+    /* the arena screen: a picture of the arena beside its choices */
+    #h5shell .h5-arena { display:grid; grid-template-columns:minmax(150px, 230px) minmax(0, 1fr); gap:24px;
+                         align-items:center; max-width:640px; margin:0 auto; }
+    #h5shell #h5arena-preview, #h5shell .h5-preview { width:100%; aspect-ratio:1; background:rgba(0,8,16,.7);
+                                border:1px solid rgba(143,220,255,.35); }
+    #h5shell .h5-preview { width:min(150px, 60%); display:block; margin:0 auto 6px; }
+    #h5shell #h5arena-preview .ar, #h5shell .h5-preview .ar { fill:rgba(143,220,255,.06); stroke:#8fdcff; stroke-width:1.4; stroke-linejoin:round; }
+    #h5shell #h5arena-preview .aw, #h5shell .h5-preview .aw { fill:none; stroke:#e8f6ff; stroke-width:1.6; stroke-linejoin:round; stroke-linecap:round; }
+    #h5shell #h5arena-preview .as, #h5shell .h5-preview .as { fill:#ffb347; }
+    #h5shell #h5room-arenanote { margin:0 0 6px; }
+    #h5shell .h5-arena .h5-note { text-align:left; min-height:2.6em; }
+    #h5shell #h5arena-reroll[hidden] { display:none; }
+    @media (max-width: 520px), (max-height: 420px) {
+      #h5shell .h5-arena { grid-template-columns:minmax(110px, 34vh) minmax(0, 1fr); gap:14px; }
+    }
     #h5shell[data-screen="main"] .h5-screen[data-name="main"],
     #h5shell[data-screen="settings"] .h5-screen[data-name="settings"],
     #h5shell[data-screen="split"] .h5-screen[data-name="split"],
     #h5shell[data-screen="local"] .h5-screen[data-name="local"],
+    #h5shell[data-screen="arena"] .h5-screen[data-name="arena"],
+    #h5shell[data-screen="online"] .h5-screen[data-name="online"],
+    #h5shell[data-screen="host"] .h5-screen[data-name="host"],
+    #h5shell[data-screen="joincode"] .h5-screen[data-name="joincode"],
+    #h5shell[data-screen="password"] .h5-screen[data-name="password"],
+    #h5shell[data-screen="find"] .h5-screen[data-name="find"],
+    #h5shell[data-screen="room"] .h5-screen[data-name="room"],
+    #h5shell[data-screen="scores"] .h5-screen[data-name="scores"],
     #h5shell[data-screen="pause"] .h5-screen[data-name="pause"],
     #h5shell[data-screen="connecting"] .h5-screen[data-name="connecting"] { display:block; }
     #h5shell .h5-title { margin:0 0 4px; font-size:clamp(26px, 6vw, 46px); letter-spacing:.12em;
@@ -648,6 +705,11 @@
     #h5shell label input, #h5shell label select { width:60%; }
     #h5shell .h5-grid { display:grid; grid-template-columns:1fr; column-gap:28px; }
     #h5shell .h5-grid label { margin:6px auto; width:100%; }
+    /* Settings > Touch: a phone or tablet only (html.aa-touchcap, set by the
+       page when it built the touch controls), across both columns */
+    #h5shell .h5-group { grid-column:1 / -1; margin:14px 0 2px; font-size:15px; font-weight:400;
+      letter-spacing:.14em; color:#8fdcff; text-align:center; border-top:1px solid rgba(143,220,255,.3); padding-top:10px; }
+    html:not(.aa-touchcap) #h5shell .h5-touchset { display:none; }
     /* Settings on a short screen (a phone held sideways): two columns, tighter
        rows and type, so the whole screen fits without scrolling. */
     @media (max-height: 560px) and (min-width: 600px) {
@@ -657,6 +719,7 @@
       #h5shell .h5-grid input, #h5shell .h5-grid select { padding:clamp(2px, 1vh, 6px) 6px; font-size:inherit; }
       #h5shell h2.h5-title { font-size:clamp(18px, 6vh, 30px); margin-bottom:6px; }
       #h5shell .h5-note { font-size:clamp(10px, 2.8vh, 13px); margin-top:6px; }
+      #h5shell .h5-group { margin:6px 0 0; padding-top:4px; font-size:clamp(11px, 3vh, 14px); }
       #h5shell .h5-row { margin-top:6px; }
       #h5shell .h5-row button { padding:clamp(4px, 1.6vh, 10px) 16px; }
       #h5shell .h5-title { font-size:clamp(22px, 9vh, 46px); }
@@ -715,8 +778,6 @@
     #h5shell:not(.h5-ready) .h5-item.h5-mode { opacity:.45; pointer-events:none; }
     @media (pointer: coarse) {
       #h5shell .h5-list .h5-desk { display:none; }
-      /* clear the touch arrow pad on the right edge (#touchpad) */
-      #h5shell .h5-home { margin-right:72px; }
     }
     /* narrow screens: one column, the list under the name */
     @media (max-width: 640px) {
@@ -823,36 +884,39 @@
           <button class="h5-link" data-act="engine">classic menus</button>
         </div>
         <nav class="h5-list" aria-label="Main menu">
-          <button class="h5-item h5-mode h5-focus" data-act="deathmatch"><b>DEATHMATCH</b><span>4 bots &middot; respawn &middot; 25 kills</span></button>
-          <button class="h5-item h5-mode" data-act="classic"><b>CLASSIC</b><span>rounds &middot; the bot learns</span></button>
-          <button class="h5-item h5-mode" data-act="vios"><b>VIO'S ARCADE</b><span>online</span></button>
-          <button class="h5-item" data-act="local"><b>LOCAL GAME</b><span>wi-fi &middot; bluetooth</span></button>
-          <button class="h5-item h5-desk" data-act="split"><b>SPLIT SCREEN</b><span>2&ndash;4 players</span></button>
+          <button class="h5-item h5-mode h5-focus" data-act="deathmatch"><b>DEATHMATCH</b><span>respawn &middot; most kills wins</span></button>
+          <button class="h5-item h5-mode" data-act="classic"><b>CLASSIC</b><span>rounds &middot; last one standing</span></button>
+          <button class="h5-item h5-mode" data-act="online"><b>MULTIPLAYER</b><span>host &middot; join &middot; find games</span></button>
+          <button class="h5-item" data-act="on-scores"><b>SCORES</b><span>wins &middot; kills &middot; KDR</span></button>
           <button class="h5-item" data-act="saver"><b>SCREENSAVER</b><span>bots duel</span></button>
           <button class="h5-item" data-act="settings"><b>SETTINGS</b></button>
-          <div class="h5-joinrow">
-            <input id="h5host" type="text" placeholder="host:port" spellcheck="false" autocomplete="off" aria-label="Server address">
-            <button data-act="join">JOIN</button>
-          </div>
         </nav>
       </div>
     </div>
     <div class="h5-screen" data-name="settings">
       <h2 class="h5-title">SETTINGS</h2>
       <div class="h5-grid">
-      <label>Name <input id="h5name" class="h5-focus" type="text" maxlength="16" spellcheck="false" autocomplete="off"></label>
+      <label>Name <input id="h5name" type="text" maxlength="16" spellcheck="false" autocomplete="off"></label>
       <label>Colour <select id="h5color"></select></label>
       <label>HUD <select id="h5hud"><option value="simple">Simple</option><option value="full">Full</option><option value="off">Off</option></select></label>
       <label>Camera <select id="h5cam"><option value="near">Near</option><option value="normal">Normal</option><option value="far">Far (stock)</option></select></label>
       <label>Look <select id="h5look"><option value="solid">Film</option><option value="stock">Stock Armagetron</option></select></label>
       <label>Minimap <select id="h5map"><option value="off">Off</option><option value="tl">Top left</option><option value="tr">Top right</option><option value="bl">Bottom left</option><option value="br">Bottom right</option></select></label>
-      <label>Map size <select id="h5mapsize"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
+      <label>Minimap size <select id="h5mapsize"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
+      <label>Music cues <select id="h5cues"><option value="on">On (Film look)</option><option value="off">Off</option></select></label>
+      <label>Title screen <select id="h5titlebg"><option value="live">Bots playing</option><option value="still">Empty arena</option></select></label>
       <label>Screensaver <select id="h5idle"><option value="off">Manual only</option><option value="1">After 1 min idle</option><option value="3">After 3 min idle</option><option value="10">After 10 min idle</option></select></label>
       <label>Spectating <select id="h5autocam"><option value="auto">Auto camera</option><option value="manual">Manual</option></select></label>
       <label>Spectator text <select id="h5spectext"><option value="hide">Hidden</option><option value="show">Shown</option></select></label>
-      <label>Relay <input id="h5relay" type="text" spellcheck="false" autocomplete="off"></label>
+      <h3 class="h5-group h5-touchset">Touch</h3>
+      <label class="h5-touchset">Touch controls <select id="h5touch" data-touch="touch"><option value="auto">On touch screens</option><option value="on">Always</option><option value="off">Off</option></select></label>
+      <label class="h5-touchset">Layout <select id="h5orient" data-touch="orient"><option value="auto">Follow the phone</option><option value="portrait">Always portrait</option><option value="landscape">Always landscape</option></select></label>
+      <label class="h5-touchset">Steering <select id="h5tscheme" data-touch="tscheme"><option value="halves">Screen halves</option><option value="buttons">Buttons only</option><option value="swipe">Swipe</option><option value="pad">Pad</option></select></label>
+      <label class="h5-touchset">Brake button <select id="h5tbrake" data-touch="tbrake"><option value="on">On</option><option value="off">Off</option></select></label>
+      <label class="h5-touchset">Button size <select id="h5tsize" data-touch="tsize"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
+      <label class="h5-touchset">Controls opacity <select id="h5topacity" data-touch="topacity"><option value="20">20%</option><option value="40">40%</option><option value="60">60%</option><option value="80">80%</option><option value="100">100%</option></select></label>
       </div>
-      <p class="h5-note">Look and relay changes reload the page.</p>
+      <p class="h5-note">Look changes reload the page. Touch settings apply at once.</p>
       <div class="h5-row"><button data-act="save">SAVE</button><button data-act="back">BACK</button></div>
     </div>
     <div class="h5-screen" data-name="split">
@@ -865,11 +929,121 @@
         <label>Time limit <select id="h5sp-time"></select></label>
         <label>Kills to win <select id="h5sp-kills"></select></label>
         <label>Rounds <select id="h5sp-rounds"></select></label>
+        <label>Arena <select id="h5sp-arena"></select></label>
+        <label>Arena size <select id="h5sp-size"></select></label>
       </div>
       <div class="h5-sp-row h5-sp-head"><b></b><span>Name</span><span>Colour</span><span>Keys</span><span>Gamepad</span></div>
       <div id="h5sp-rows"></div>
       <p class="h5-status" id="h5spstatus"></p>
       <div class="h5-row"><button data-act="split-start">START</button><button data-act="split-back">BACK</button></div>
+    </div>
+    <div class="h5-screen" data-name="arena">
+      <h2 class="h5-title" id="h5arena-title">DEATHMATCH</h2>
+      <div class="h5-arena">
+        <svg id="h5arena-preview" viewBox="0 0 100 100" aria-hidden="true"></svg>
+        <div>
+          <label>Arena <select id="h5arena-map" class="h5-focus"></select></label>
+          <label>Size <select id="h5arena-size"></select></label>
+          <label>Bots <select id="h5arena-bots"></select></label>
+          <label>Time limit <select id="h5arena-time"></select></label>
+          <label id="h5arena-scorelabel">Kills to win <select id="h5arena-score"></select></label>
+          <p class="h5-note" id="h5arena-desc"></p>
+        </div>
+      </div>
+      <div class="h5-row"><button data-act="arena-start">START</button><button id="h5arena-reroll" data-act="arena-reroll">NEW LAYOUT</button><button data-act="arena-back">BACK</button></div>
+    </div>
+    <div class="h5-screen" data-name="online">
+      <h2 class="h5-title">MULTIPLAYER</h2>
+      <div class="h5-col">
+        <button class="h5-focus" data-act="on-host">HOST A GAME</button>
+        <button data-act="on-joincode">JOIN BY CODE</button>
+        <button data-act="on-find">FIND GAME</button>
+        <button data-act="local">LAN</button>
+        <button class="h5-bt" data-act="local">BLUETOOTH</button>
+        <button data-act="vios">VIO'S ARCADE</button>
+        <button class="h5-desk" data-act="split">SPLIT SCREEN</button>
+        <button data-act="on-back">BACK</button>
+      </div>
+      <p class="h5-status" id="h5onstatus"></p>
+    </div>
+    <div class="h5-screen" data-name="joincode">
+      <h2 class="h5-title">JOIN BY CODE</h2>
+      <div class="h5-col">
+        <input id="h5on-code" class="h5-focus" type="text" maxlength="6" placeholder="ROOM CODE" spellcheck="false" autocomplete="off" aria-label="Room code">
+        <button data-act="on-code">JOIN</button>
+        <button data-act="joincode-back">BACK</button>
+      </div>
+      <p class="h5-status" id="h5joincodestatus"></p>
+    </div>
+    <div class="h5-screen" data-name="password">
+      <h2 class="h5-title">PASSWORD</h2>
+      <div class="h5-col">
+        <p class="h5-note" id="h5pass-room"></p>
+        <input id="h5pass" class="h5-focus" type="password" maxlength="32" spellcheck="false" autocomplete="off" aria-label="Room password">
+        <button data-act="pass-join">JOIN</button>
+        <button data-act="pass-back">BACK</button>
+      </div>
+      <p class="h5-status" id="h5passstatus"></p>
+    </div>
+    <div class="h5-screen" data-name="host">
+      <h2 class="h5-title">HOST A GAME</h2>
+      <div class="h5-grid">
+        <label>Room name <input id="h5host-name" class="h5-focus" type="text" maxlength="32" spellcheck="false" autocomplete="off"></label>
+        <label>Privacy <select id="h5host-access"><option value="public">Public</option><option value="password">Password</option><option value="invite">Invite only (not listed)</option></select></label>
+        <label id="h5host-passrow">Password <input id="h5host-pass" type="text" maxlength="32" spellcheck="false" autocomplete="off"></label>
+        <label>Start <select id="h5host-start"><option value="ready">When everyone is ready</option><option value="host">When the host decides</option></select></label>
+      </div>
+      <p class="h5-note">You choose the game in the lobby. Your game hosts the match.</p>
+      <p class="h5-status" id="h5hoststatus"></p>
+      <div class="h5-row"><button data-act="host-create">CREATE ROOM</button><button data-act="host-back">BACK</button></div>
+    </div>
+    <div class="h5-screen" data-name="find">
+      <h2 class="h5-title">FIND GAME</h2>
+      <div class="h5-findbar">
+        <input id="h5find-q" class="h5-focus" type="text" maxlength="40" placeholder="Search" spellcheck="false" autocomplete="off" aria-label="Search rooms">
+        <input id="h5find-code" type="text" maxlength="6" placeholder="CODE" spellcheck="false" autocomplete="off" aria-label="Room code">
+        <button data-act="find-code">JOIN</button>
+        <button data-act="find-refresh">REFRESH</button>
+      </div>
+      <p class="h5-note" id="h5find-status">Looking for rooms&hellip;</p>
+      <div class="h5-cards" id="h5find-list"></div>
+      <div class="h5-row"><button data-act="find-back">BACK</button></div>
+    </div>
+    <div class="h5-screen" data-name="room">
+      <div class="h5-roomhead">
+        <h2 class="h5-title" id="h5room-name">ROOM</h2>
+        <div><span id="h5room-code"></span> <button data-act="room-copy">COPY LINK</button></div>
+      </div>
+      <div class="h5-room">
+        <div class="h5-panel"><h3>PLAYERS</h3><div id="h5room-slots"></div></div>
+        <div class="h5-panel"><h3>CHAT</h3><div id="h5room-chat"></div>
+          <input id="h5room-say" type="text" maxlength="120" placeholder="Say something" spellcheck="false" autocomplete="off" aria-label="Chat"></div>
+        <div class="h5-panel"><h3>GAME</h3>
+          <svg id="h5room-preview" class="h5-preview" viewBox="0 0 100 100" aria-hidden="true"></svg>
+          <p class="h5-note" id="h5room-arenanote"></p>
+          <div class="h5-grid">
+            <label>Mode <select id="h5room-mode"><option value="deathmatch">Deathmatch</option><option value="rounds">Rounds</option></select></label>
+            <label>Arena <select id="h5room-arena"></select></label>
+            <label>Size <select id="h5room-size"></select></label>
+            <label>Bots <select id="h5room-bots"></select></label>
+            <label>Time limit <select id="h5room-time"></select></label>
+            <label id="h5room-scorelabel">Kills to win <select id="h5room-score"></select></label>
+            <label>Privacy <select id="h5room-access"><option value="public">Public</option><option value="password">Password</option><option value="invite">Invite only</option></select></label>
+          </div>
+        </div>
+      </div>
+      <p class="h5-status" id="h5roomstatus"></p>
+      <div class="h5-row"><button class="h5-focus" data-act="room-start">START</button><button data-act="room-ready">READY</button><button data-act="room-join">JOIN THE GAME</button><button data-act="room-leave">LEAVE ROOM</button></div>
+    </div>
+    <div class="h5-screen" data-name="scores">
+      <h2 class="h5-title">SCORES</h2>
+      <div class="h5-findbar">
+        <select id="h5scores-period" class="h5-focus" aria-label="Period"><option value="week">This week</option><option value="all">All time</option></select>
+        <select id="h5scores-mode" aria-label="Mode"><option value="">Every mode</option><option value="deathmatch">Deathmatch</option><option value="rounds">Rounds</option></select>
+      </div>
+      <p class="h5-note" id="h5scores-status"></p>
+      <table class="h5-scores"><thead><tr><th>#</th><th>Name</th><th>Wins</th><th>Losses</th><th>Kills</th><th>Deaths</th><th>KDR</th></tr></thead><tbody id="h5scores-rows"></tbody></table>
+      <div class="h5-row"><button data-act="scores-back">BACK</button></div>
     </div>
     <div class="h5-screen" data-name="local">
       <h2 class="h5-title">LOCAL GAME</h2>
@@ -877,6 +1051,8 @@
         <label>Game name <input id="h5lan-name" class="h5-focus" type="text" maxlength="24" spellcheck="false" autocomplete="off"></label>
         <label>Mode <select id="h5lan-mode"><option value="deathmatch">Deathmatch (respawn)</option><option value="rounds">Rounds (last one standing)</option></select></label>
         <label>Bots <select id="h5lan-bots"><option>0</option><option>1</option><option selected>2</option><option>3</option><option>4</option><option>6</option></select></label>
+        <label>Arena <select id="h5lan-arena"></select></label>
+        <label>Arena size <select id="h5lan-size"></select></label>
       </div>
       <div class="h5-row"><button data-act="lan-host">HOST ON WI-FI</button><button class="h5-bt" data-act="bt-host">HOST OVER BLUETOOTH</button></div>
       <p class="h5-note">On this Wi-Fi</p>
@@ -904,10 +1080,6 @@
       <div class="h5-col"><button class="h5-focus" data-act="cancel-join">CANCEL</button></div>
     </div>
   </div>
-  <div id="aa-turn" aria-live="polite">
-    <svg viewBox="0 0 24 24" fill="none" stroke="#8fdcff" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="6.5" width="19" height="11" rx="2"/><path d="M6 3.5h3M17 20.5h-3"/></svg>
-    <div>TURN YOUR PHONE SIDEWAYS</div>
-  </div>
   <button id="h5engine" hidden aria-label="Back to Armagetron_HTML5's menus">MENUS</button>
   <div id="touch" hidden>
     <!--
@@ -924,16 +1096,20 @@
     <!-- LOOKING AROUND (script: "LOOKING AROUND"): over the picture, portrait
          only, and only while driving, when the picture takes no other taps. -->
     <div id="lookzone" aria-hidden="true"></div>
+    <!-- Settings > Touch > Steering: Swipe (landscape), under the buttons -->
+    <div id="swipezone" aria-hidden="true"><span>&#9664; swipe to turn &#9654;</span></div>
     <div class="tz" id="tz-left"  data-aakey="ArrowLeft"  aria-hidden="true"></div>
     <div class="tz" id="tz-right" data-aakey="ArrowRight" aria-hidden="true"></div>
     <div class="tzb" id="tz-brake" data-aakey="ArrowDown" aria-label="Brake">BRAKE</div>
     <div class="tzb" id="tz-view" aria-label="First or third person">VIEW</div>
+    <!-- Settings > Touch > Steering: Pad (landscape; CSS "SETTINGS > TOUCH") -->
+    <div id="lpad" aria-label="Driving cross">
+      <div class="tzb" id="lp-left"  data-aakey="ArrowLeft"  aria-label="Turn left">&#9664;</div>
+      <div class="tzb" id="lp-right" data-aakey="ArrowRight" aria-label="Turn right">&#9654;</div>
+      <div class="tzb" id="lp-brake" data-aakey="ArrowDown"  aria-label="Brake">BRAKE</div>
+    </div>
     <button type="button" id="escbtn" data-aakey="Escape"
             aria-label="Back or in-game menu">Esc</button>
-    <div id="touchpad">
-      <button type="button" data-aakey="ArrowUp"   aria-label="Menu up">&#9650;</button>
-      <button type="button" data-aakey="ArrowDown" aria-label="Menu down">&#9660;</button>
-    </div>
     <!--
       M7, THE PAD. Six elements that carry data-aakey and therefore ride the
       same pointer -> KeyboardEvent wiring as every control above; nothing else
@@ -971,34 +1147,18 @@
       <div id="drivepad" aria-label="Driving controls">
         <div id="dp-left" class="pad-btn" aria-label="Turn left">&#9664;</div>
         <div id="dp-right" class="pad-btn" aria-label="Turn right">&#9654;</div>
+        <div id="dp-swipe" class="pad-btn" aria-label="Swipe to turn">&#9664; swipe to turn &#9654;<br>&#9660; swipe down: brake</div>
         <div id="dp-brake" class="pad-btn" aria-label="Brake">&#9660; hold to brake</div>
         <button type="button" id="dp-esc" class="pad-btn pad-b" data-aakey="Escape" aria-label="Escape: the in-game menu">esc</button>
       </div>
       <div id="pad-legend" aria-hidden="true"><span class="lg-drive"><b>hold picture</b>: look around</span></div>
     </div>
-    <!--
-      M9, THE LAYOUT SWITCH. No data-aakey: it is a page control, not a key.
-      Its label is set by the script from the layout the page is in; the
-      stylesheet shows it only while the game is not driving.
-    -->
-    <button type="button" id="layoutbtn" aria-label="Switch layout">
-      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
-        <rect class="lb-screen" x="9.5" y="4.5" width="9" height="15" rx="1.8"
-              fill="none" stroke="currentColor" stroke-width="1.7"/>
-        <path d="M6.2 10.5 A6.4 6.4 0 0 1 11.6 3.3" fill="none" stroke="currentColor"
-              stroke-width="1.7" stroke-linecap="round"/>
-        <path d="M3.6 8.2 L6.2 10.9 L8.9 8.9" fill="none" stroke="currentColor"
-              stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-      <span id="layoutbtn-label">Layout</span>
-    </button>
   </div>
 
   <!--
     WHAT USED TO BE HERE: the reload chip ("Rotated -- reload to lay it out for
-    this one, the round restarts"). M9 removed it: the layout is decided when
-    the game starts and a rotation after that changes nothing; the switch is
-    the layout button (id layoutbtn) inside the touch overlay, in menus only.
+    this one, the round restarts"). M9 removed it, and now the layout follows
+    the phone (script: "THE LAYOUT FOLLOWS THE PHONE").
   -->
 
   <!--
@@ -1017,6 +1177,7 @@
 
   <!-- @page-module web/page/game.js -->
   <!-- @page-module web/page/page-config.js -->
+  <!-- @page-module web/page/touch-prefs.js -->
   <!-- @page-module web/page/touch-input.js -->
   <!-- @page-module web/page/params.js -->
   <!-- @page-module web/page/layout.js -->
@@ -1029,6 +1190,8 @@
   <!-- @page-module web/page/film-fx.js -->
   <!-- @page-module web/page/gamepad.js -->
   <!-- @page-module web/page/lan.js -->
+  <!-- @page-module web/page/arenas.js -->
+  <!-- @page-module web/page/online.js -->
   <!-- @page-module web/page/shell-ui.js -->
 
   <script>
@@ -1342,12 +1505,24 @@
     // media features are not guaranteed to track the metrics override), and a
     // visitor on a device this query gets wrong needs a way out. Nothing in
     // the shipped flow sets either.
+    // Armagetron_HTML5: then Settings > Touch controls (h5.touch: auto, on,
+    // off), and for auto more than the one query: the Android app, a phone or
+    // tablet browser's user agent (iPadOS too), and a touch screen with no
+    // mouse at all (AALayout.decideTouch has the order).
+    let touchPrefs = AATouchPrefs.load((() => { try { return window.localStorage; } catch (e) { return null; } })());
     const decideTouch = () => {
+      const mq = (q) => { try { return window.matchMedia(q).matches; } catch (e) { return null; } };
       let coarse;
       try { coarse = window.matchMedia('(hover: none) and (pointer: coarse)').matches; }
       catch (e) { coarse = e; }
-      try { return AALayout.decideTouch(location.search, coarse); }
-      catch (e) { return AALayout.decideTouch('', coarse); }  // a browser without URLSearchParams
+      let app = false;
+      try { app = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) ||
+                  !!window.AABluetooth; } catch (e) { app = false; }   // (?app=1 is any installed copy, desktops too)
+      const more = { pref: touchPrefs.touch, app, ua: navigator.userAgent || '',
+                     maxTouchPoints: navigator.maxTouchPoints || 0,
+                     anyCoarse: mq('(any-pointer: coarse)'), anyFine: mq('(any-pointer: fine)') };
+      try { return AALayout.decideTouch(location.search, coarse, more); }
+      catch (e) { return AALayout.decideTouch('', coarse, more); }  // a browser without URLSearchParams
     };
 
     // THE TOUCH DECISION IS MADE HERE, BEFORE SIZING, because the Game Boy
@@ -1355,6 +1530,12 @@
     // at parse time, ~90 lines before the touch block used to decide. Same
     // inputs (?touch= then the media query), same log line, one place.
     const touchDecision = decideTouch();
+    // touchBuilt: the touch controls exist on this page (a touch device, or
+    // the setting or ?touch=1 asked); touchOn: they show now. Settings > Touch
+    // controls flips touchOn without a reload ("SETTINGS > TOUCH, LIVE").
+    const touchBuilt = touchDecision.on || touchDecision.device;
+    let touchOn = touchDecision.on;
+    if (touchBuilt) document.documentElement.classList.add('aa-touchcap');
     // Published so the four blocks that need to know -- the Game Boy decision
     // on the next lines, then the camera tuning, the sparks default and the
     // diagnostic readout -- ask this decision rather than re-deriving it and
@@ -1365,6 +1546,7 @@
     // One machine-readable line, so a gate can assert which branch ran rather
     // than inferring it from a screenshot.
       console.log('[TOUCH] enabled=' + touchDecision.on + ' (' + touchDecision.why + ')' +
+                  ' device=' + touchDecision.device +
                   ' maxTouchPoints=' + (navigator.maxTouchPoints || 0));
     }
     // ON A PHONE: TOUCH INPUT (web/page/touch-input.js), the held keys of
@@ -1374,7 +1556,7 @@
     // text fields. A desktop gets neither.
     let touchInput = null, keyboard = null;
     function createTouchModules() {
-      if (!touchDecision.on) return;
+      if (!touchBuilt) return;
       touchInput = AATouchInput.create(game, (line) => console.log(line));
       keyboard = AAPhoneKeyboard.create({
         game, ime: document.getElementById('aa-ime'), doc: document,
@@ -1382,51 +1564,63 @@
         viewport: window.visualViewport || null, innerHeight: () => window.innerHeight,
       });
     }
-    // GAME BOY = a touch device in portrait when the game STARTS -- or told to
-    // be, by ?layout=portrait; ?layout=landscape is the full layout regardless
-    // of how the phone is held. A desktop never gets the Game Boy whatever its
-    // window shape or parameter. THE DECISION IS MADE TWICE AND THEN NEVER
-    // AGAIN (M9): here at parse time, so the first paint has the right shape,
-    // and once more inside startGame() right before main(), so a phone turned
-    // while the ~5 MB wasm downloads boots into the orientation it is actually
-    // held in. After main() nothing on this page re-decides: a rotation
-    // mid-game changes nothing, and the switch is #layoutbtn, a reload with the
-    // parameter, offered in menus only.
-    // Armagetron_HTML5: phones always play sideways. A touch device gets the
-    // landscape layout unless the URL asks for ?layout=portrait (kept for the
-    // touch gates), the Android app is locked sideways (AndroidManifest.xml),
-    // and a browser is asked to lock in full screen, the only place
-    // screen.orientation.lock is allowed. Held upright without a lock, the page
-    // asks to be turned (#aa-turn).
+    // GAME BOY = a touch device held upright -- or told to be, by ?layout=
+    // portrait or Settings > Touch layout; landscape is the full layout. A
+    // desktop never gets the Game Boy whatever its window shape or parameter.
+    //
+    // THE LAYOUT FOLLOWS THE PHONE. Armagetron_HTML5 first decided once (M9:
+    // "if I start in portrait I stay"), then always played sideways behind a
+    // "turn your phone" cover; now every rotation re-decides
+    // (applyLayoutDecision on resize, below), with no reload. What a rotation
+    // cannot change is the backing store's SHAPE, which the game reads once at
+    // main() (sizeCanvas has why): a game started upright keeps its square, one
+    // started sideways its wide picture, and the stylesheet only moves it --
+    // above the pad in the Game Boy (publishPicture, AALayout.pictureBox),
+    // centred between the corner buttons in landscape.
+    //
+    // A browser can hold an orientation only in full screen
+    // (screen.orientation.lock), the Android app always (AAOrientation,
+    // MainActivity.java); both are asked when Settings > Touch layout picks one.
     const urlLayout = (() => { try { return AALayout.layoutParam(location.search); } catch (e) { return null; } })();
-    const layoutParam = urlLayout || (touchDecision.on ? 'landscape' : null);
-    if (urlLayout) document.documentElement.classList.add('aa-layout-url');
-    const lockLandscape = () => {
+    const layoutParam = () => AATouchPrefs.layout(touchPrefs, urlLayout);
+    const holdOrientation = () => {
+      const o = touchOn ? (layoutParam() || 'auto') : 'auto';
+      try { if (window.AAOrientation && window.AAOrientation.lock) { window.AAOrientation.lock(o); return; } } catch (e) { /* no bridge */ }
       try {
-        if (!screen.orientation || !screen.orientation.lock) return;
-        const p = screen.orientation.lock('landscape');
+        if (!screen.orientation) return;
+        if (o === 'auto') { if (screen.orientation.unlock && document.fullscreenElement) screen.orientation.unlock(); return; }
+        const p = screen.orientation.lock(o);
         if (p && p.catch) p.catch(() => {});
       } catch (e) { /* not allowed here */ }
     };
-    if (touchDecision.on) {
-      lockLandscape();
-      document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) lockLandscape(); });
-      const turnCheck = () => {
-        const upright = !urlLayout && window.innerHeight > window.innerWidth;
-        document.documentElement.classList.toggle('aa-turn', upright);
-      };
-      turnCheck();
-      window.addEventListener('resize', turnCheck);
-    }
     const decideGameboy = () =>
-      AALayout.decideGameboy(touchDecision.on, layoutParam, viewportIsPortrait());
+      AALayout.decideGameboy(touchOn, layoutParam(), viewportIsPortrait());
     let gameboy = false;
+    // The picture's place in the Game Boy: its CSS width and height, from the
+    // backing store's shape and the viewport now. 0px when there is no Game Boy.
+    const publishPicture = () => {
+      const canvas = document.getElementById('canvas');
+      const root = document.documentElement.style;
+      if (!gameboy || !(canvas.width > 0 && canvas.height > 0)) {
+        root.setProperty('--aa-square', '0px');
+        root.removeProperty('--aa-picw');
+        return null;
+      }
+      const box = AALayout.pictureBox(window.innerWidth, window.innerHeight, canvas.width / canvas.height);
+      root.setProperty('--aa-square', box.h + 'px');
+      root.setProperty('--aa-picw', box.w + 'px');
+      return box;
+    };
     const applyLayoutDecision = (why) => {
+      const was = gameboy;
       gameboy = decideGameboy();
       window.AA_GAMEBOY = gameboy;   // for the gates
       document.documentElement.classList.toggle('aa-gameboy', gameboy);
+      const box = publishPicture();
+      if (why === 'rotated' && was === gameboy) return;
       console.log('[DISPLAY] layout=' + (gameboy ? 'gameboy' : 'full') +
-                  (layoutParam ? ' (from ?layout=' + layoutParam + ')' : ' (from the orientation)') +
+                  (layoutParam() ? ' (from ' + (urlLayout ? '?layout=' : 'the setting ') + layoutParam() + ')' : ' (from the orientation)') +
+                  (box ? ' picture ' + box.w + 'x' + box.h + 'css' : '') +
                   ' ' + why);
     };
 
@@ -1490,7 +1684,7 @@
         //    not have -- i.e. it would CAUSE the defect the clamp avoids.
         const axisLimit = gpuAxisLimit();
         const size = AALayout.canvasSize({
-          vw: window.innerWidth, vh: window.innerHeight, dpr, layout: layoutParam,
+          vw: window.innerWidth, vh: window.innerHeight, dpr, layout: touchOn ? layoutParam() : urlLayout,
           gameboy, maxPixels: MAX_CANVAS_PIXELS, axisLimit,
         });
         if (!size) {
@@ -1504,20 +1698,11 @@
         canvas.height = h;
         publishAspect();
         // Told to the stylesheet for the same reason --aa-aspect is: CSS cannot
-        // read these numbers. Set in BOTH layouts -- 0px when this is not a
-        // Game Boy load -- because it is ONE quantity, "how tall the square
-        // is", and 0px is its true answer when there is no square. Publishing
-        // it in both branches is what lets a reader (a gate) take the variable
-        // as the page's own answer instead of having to tell "no square" apart
-        // from "never set". The var(--aa-square,
-        // 100vw) fallback the pad's rules carry is for that second case only --
-        // sizeCanvas returned or threw before this line, which is three paths:
-        // the AA_CANVAS_SIZE override and the no-usable-viewport guard both
-        // return above, and the catch below swallows a throw -- and not for the
-        // full layout, whose rules are all html.aa-gameboy-scoped and never
-        // read it.
-        document.documentElement.style.setProperty('--aa-square',
-          gameboy ? squareCss + 'px' : '0px');
+        // read these numbers. --aa-square is the picture's CSS height in the
+        // Game Boy and 0px in the full layout (publishPicture, which every
+        // rotation calls again); the var(--aa-square, 100vw) fallback the pad's
+        // rules carry is for a page whose sizing returned or threw first.
+        publishPicture();
         console.log('[DISPLAY] ' + why + ': viewport ' + vw + 'x' + vh +
                     ' dpr ' + dpr +
                     (dprOverride !== null ? ' (?dpr override)' : '') +
@@ -1542,19 +1727,6 @@
       applyLayoutDecision('before main');
       sizeCanvas('before main');
     };
-    // #layoutbtn's label names the layout the tap GOES TO. Set on a phone at
-    // parse time and again by startGame once it has made the final decision;
-    // before that the button is behind the loading overlay anyway.
-    const labelLayoutButton = () => {
-      // The SPAN, not the button: the button also holds the icon, and
-      // assigning textContent to it would delete that. The aria-label says
-      // the same thing for anything that reads the button rather than sees it.
-      const text = gameboy ? 'Landscape layout' : 'Portrait layout';
-      document.getElementById('layoutbtn-label').textContent = text;
-      document.getElementById('layoutbtn').setAttribute('aria-label',
-        'Switch to the ' + text.toLowerCase());
-    };
-
     // ---- PHASE 3: TOUCH INPUT ------------------------------------------
     //
     // THE MECHANISM, AND WHY IT IS ALLOWED TO BE THIS SMALL. Emscripten's SDL 1.2
@@ -1597,9 +1769,8 @@
       // window.AA_TOUCH all moved above sizeCanvas (see the block there), so
       // the overlay and the backing store's shape can never disagree about
       // whether this is a touch device.
-      const decision = touchDecision;
-      if (!decision.on) return;
-      touchEl.hidden = false;
+      if (!touchBuilt) return;
+      touchEl.hidden = !touchOn;
 
       // ---- wiring ------------------------------------------------------
       //
@@ -1670,16 +1841,62 @@
                       ArrowRight: document.getElementById('dp-right'),
                       ArrowDown: document.getElementById('dp-brake') };
       const dpOwner = (ev) => 'dp:' + ev.pointerId;
+      // (no brake bar when Settings > Touch > Brake button is off)
       const dpKeyAt = (ev) => AATouchInput.driveKeyAt(ev.clientX, ev.clientY,
-        dp.getBoundingClientRect(), dpEls.ArrowDown.getBoundingClientRect().top);
+        dp.getBoundingClientRect(), touchPrefs.tbrake === 'off' ? null : dpEls.ArrowDown.getBoundingClientRect().top);
+      // ---- SWIPE (Settings > Touch > Steering: Swipe) ----------------------
+      // One stroke state per finger; AATouchInput.swipeMove says when a stroke
+      // turns or holds the brake. A turn is a key pressed and let go at once
+      // (no hold is needed: see "NO ARTIFICIAL MINIMUM HOLD" above). The
+      // surfaces are #swipezone (landscape) and the driving pad (portrait).
+      const swipes = new Map();   // pointerId -> { x, y, brake, owner, el }
+      const swipeStart = (ev, owner, el) => {
+        swipes.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, brake: false, owner, el });
+      };
+      const swipeMove = (ev) => {
+        const st = swipes.get(ev.pointerId);
+        if (!st) return false;
+        const r = AATouchInput.swipeMove(st, ev.clientX, ev.clientY, { brake: touchPrefs.tbrake === 'on' });
+        if (r.turn) {
+          touchInput.press(st.owner + ':turn', r.turn, null);
+          touchInput.release(st.owner + ':turn');
+          console.log('[TOUCH] swipe ' + r.turn);
+        }
+        const braking = touchInput.holds(st.owner) === 'ArrowDown';
+        if (r.brake && !braking) touchInput.press(st.owner, 'ArrowDown', st.el);
+        else if (!r.brake && braking) touchInput.release(st.owner);
+        return true;
+      };
+      const swipeEnd = (ev) => {
+        const st = swipes.get(ev.pointerId);
+        if (!st) return false;
+        swipes.delete(ev.pointerId);
+        touchInput.release(st.owner);
+        return true;
+      };
+      const swipeEl = document.getElementById('swipezone');
+      swipeEl.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
+        try { swipeEl.setPointerCapture(ev.pointerId); } catch (e) { /* not fatal */ }
+        swipeStart(ev, 'sw:' + ev.pointerId, swipeEl);
+      });
+      swipeEl.addEventListener('pointermove', swipeMove);
+      swipeEl.addEventListener('pointerup', swipeEnd);
+      swipeEl.addEventListener('pointercancel', swipeEnd);
       dp.addEventListener('pointerdown', (ev) => {
         if (ev.target.closest('#dp-esc')) return;
         ev.preventDefault();
         try { dp.setPointerCapture(ev.pointerId); } catch (e) { /* not fatal */ }
+        // Swipe: the brake bar still brakes; the rest of the pad is a stroke surface.
+        if (touchPrefs.tscheme === 'swipe' && dpKeyAt(ev) !== 'ArrowDown') {
+          swipeStart(ev, dpOwner(ev), document.getElementById('dp-swipe'));
+          return;
+        }
         const key = dpKeyAt(ev);
         touchInput.press(dpOwner(ev), key, dpEls[key]);
       });
       dp.addEventListener('pointermove', (ev) => {
+        if (swipeMove(ev)) return;
         const was = touchInput.holds(dpOwner(ev));
         if (!was) return;
         const key = dpKeyAt(ev);
@@ -1687,7 +1904,7 @@
         touchInput.press(dpOwner(ev), key, dpEls[key]);   // lets go of `was` first
         console.log('[TOUCH] slid from ' + was + ' to ' + key);
       });
-      const dpLift = (ev) => { touchInput.release(dpOwner(ev)); };
+      const dpLift = (ev) => { if (!swipeEnd(ev)) touchInput.release(dpOwner(ev)); };
       dp.addEventListener('pointerup', dpLift);
       dp.addEventListener('pointercancel', dpLift);
       // Esc on the driving pad is an ordinary pad key (data-aakey="Escape",
@@ -1788,48 +2005,45 @@
       tapzone.addEventListener('pointerup',     (ev) => endTap(ev, true));
       tapzone.addEventListener('pointercancel', (ev) => endTap(ev, false));
 
-      // ---- orientation: NOTHING HAPPENS, and the switch is a button (M9) ---
+      // ---- orientation: THE LAYOUT FOLLOWS THE PHONE -------------------------
       //
-      // THE LAYOUT IS DECIDED WHEN THE GAME STARTS AND STAYS. A rotation after
-      // that changes nothing on this page: the backing store is the game's
-      // (read once at main()), the square's CSS side is the number sizeCanvas
-      // published rather than a live percentage, and html.aa-gameboy is never
-      // toggled after startGame(). A Game Boy held sideways is a Game Boy held
-      // sideways -- the pad is below the bottom edge until the phone is tilted
-      // back -- and that is the design the maintainer chose over a live
-      // re-layout (2026-09-08): "if I start in portrait I stay; if I tilt,
-      // just stay". What rotation still does is print one line, because the
-      // gates read it and a transcript cannot recover the event afterwards.
-      // More than one fires per rotation -- resize, then the media query.
-      //
-      // THE SWITCH IS #layoutbtn, in menus only: a reload with ?layout= set to
-      // the other layout, which in a menu costs a second or two and no round.
-      // WHAT USED TO BE HERE: M7's reload chip, offered on any orientation
-      // mismatch, and before it the M5 boot hold and the "turn your phone"
-      // prompt. None of them has a job now.
+      // Every rotation re-decides the layout (applyLayoutDecision, which logs
+      // only when the layout changed); the backing store is not touched (see
+      // "THE LAYOUT FOLLOWS THE PHONE" above sizeCanvas). Held keys are let go
+      // when the layout changes, because the control under the thumb is gone.
+      // WHAT USED TO BE HERE: M9's "nothing happens" and its layout button (a
+      // reload into the other layout), and before them M7's reload chip.
+      const onOrientationChange = () => {
+        const was = gameboy;
+        applyLayoutDecision('rotated');
+        if (was !== gameboy) touchInput.releaseAll('layout changed');
+      };
+      window.addEventListener('resize', onOrientationChange);
+      window.addEventListener('orientationchange', onOrientationChange);
       let mq = null;
       try { mq = window.matchMedia('(orientation: portrait)'); } catch (e) { mq = null; }
-      const onOrientationChange = (why) => {
-        console.log('[TOUCH] orientation portrait=' + viewportIsPortrait() +
-                    ' (layout stays ' + (gameboy ? 'gameboy' : 'full') + ')' +
-                    ' via ' + why);
-      };
-      if (mq && mq.addEventListener) mq.addEventListener('change', () => onOrientationChange('media query'));
-      else if (mq && mq.addListener) mq.addListener(() => onOrientationChange('media query'));
-      window.addEventListener('resize', () => onOrientationChange('resize'));
-      window.addEventListener('orientationchange', () => onOrientationChange('orientationchange'));
-      const layoutBtn = document.getElementById('layoutbtn');
-      labelLayoutButton();
-      layoutBtn.addEventListener('click', () => {
-        const other = gameboy ? 'landscape' : 'portrait';
-        console.log('[TOUCH] layout switch -> ?layout=' + other + ' (reload)');
-        try {
-          const u = new URL(location.href);
-          u.searchParams.set('layout', other);
-          location.href = u.toString();
-        } catch (e) {
-          location.search = '?layout=' + other;
+      if (mq && mq.addEventListener) mq.addEventListener('change', onOrientationChange);
+      else if (mq && mq.addListener) mq.addListener(onOrientationChange);
+
+      // ---- SETTINGS > TOUCH, LIVE -------------------------------------------
+      // The shell saves h5.* and fires 'aa-touchprefs' (web/page/shell-ui.js);
+      // the page reads them again and applies them now: the scheme, brake,
+      // size and opacity through <html>'s classes and properties
+      // (AATouchPrefs.apply), on/off by hiding the layer, the layout by
+      // deciding again.
+      window.addEventListener('aa-touchprefs', () => {
+        touchPrefs = AATouchPrefs.load(window.localStorage);
+        AATouchPrefs.apply(document.documentElement, touchPrefs);
+        const on = decideTouch().on;
+        touchInput.releaseAll('touch settings changed');
+        if (on !== touchOn) {
+          touchOn = on;
+          touchEl.hidden = !touchOn;
+          console.log('[TOUCH] enabled=' + touchOn + ' (setting: ' + touchPrefs.touch + ')');
         }
+        applyLayoutDecision('touch settings');
+        holdOrientation();
+        console.log('[TOUCH] settings ' + JSON.stringify(touchPrefs));
       });
     }
 
@@ -1871,7 +2085,7 @@
     // driving state (a crash, a menu) lets go of everything, so a finger the
     // page lost track of can't leave the camera looking sideways.
     function setUpLookZone() {
-      if (!touchDecision.on) return;
+      if (!touchBuilt) return;
       const zone = document.getElementById('lookzone');
       const fingers = new Map();   // pointerId -> bit
       let sent = 0;
@@ -2182,7 +2396,6 @@
       if (game.started()) return;
       game.markStarted();             // also arms the backstop and every game.* call
       relayoutBeforeMain();           // M9: the orientation held NOW, see sizeCanvas
-      if (touchDecision.on) labelLayoutButton();
       overlayEl.remove();
       Module.canvas.focus();          // so the menu receives key events
       console.log('[BOOT] autostart: calling main');
@@ -2209,6 +2422,16 @@
     keepTheDrawingBuffer();          // before SDL makes its WebGL context
     announceTouch();                 // the [TOUCH] enabled= line, for the gates too
     createTouchModules();            // touchInput, keyboard (a phone only)
+    AATouchPrefs.apply(document.documentElement, touchPrefs);   // Settings > Touch (touch-prefs.js)
+    if (touchBuilt) {                // ... live, and on a desktop a setting of On needs a reload
+      holdOrientation();
+      document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) holdOrientation(); });
+    } else {
+      window.addEventListener('aa-touchprefs', () => {
+        touchPrefs = AATouchPrefs.load(window.localStorage);
+        if (decideTouch().on) { console.log('[TOUCH] turned on in Settings: reloading'); location.reload(); }
+      });
+    }
     applyLayoutDecision('at parse'); // the layout BEFORE the size: the size reads it
     sizeCanvas('at load');           // the first paint's shape (again before main())
     setUpTouchControls();            // pad, driving pad, tap layer, layout switch

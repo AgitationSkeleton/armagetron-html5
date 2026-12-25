@@ -1,0 +1,45 @@
+# Armagetron_HTML5: an online room on the game server (server/, web/page/online.js), two pages.
+#
+#   (cd server && npx wrangler dev --port 8811 --ip 127.0.0.1) &
+#   python3 -m http.server 8000 --bind 127.0.0.1 --directory web/dist-m1 &
+#   node web/tools/drive-browser.mjs ... --url 'http://localhost:8000/armagetronad.html?server=http://127.0.0.1:8811' \
+#     --script-file web/tools/online-room-gate.steps
+#
+# The host page makes a room; a second page (another origin, so another browser token) opens
+# ?room=CODE in an iframe. Pass: both are in the room (two people, colours on their slots), the
+# host starts, the host's game hosts it (engine state 2) and the guest's joins through the room
+# (two humans in the host's game), the roster reaches the room, and Leave brings the host back
+# to the room screen with the game ended.
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+wait:6000
+eval:localStorage.setItem('h5.name','Alpha');localStorage.setItem('h5.color','4');'ok'
+click:#h5shell button[data-act=online]
+wait:500
+click:#h5shell button[data-act=on-host]
+wait:500
+click:#h5shell button[data-act=host-create]
+wait:4000
+eval:JSON.stringify({screen:document.getElementById('h5shell').dataset.screen,code:AA_SHELL.online().room&&AA_SHELL.online().room.code,host:AA_SHELL.online().room&&AA_SHELL.online().room.host()})
+eval:(function(){var r=AA_SHELL.online().room;r.send('settings',{readyUp:false,botQuota:2,game:{mode:'deathmatch',arena:'pillars',size:'medium',time:5,score:25}});var f=document.createElement('iframe');f.id='guest';f.style.cssText='position:fixed;left:0;top:0;width:640px;height:360px;z-index:99;opacity:.01;pointer-events:none';f.src='http://127.0.0.1:8000/armagetronad.html?titlebg=0&server=http://127.0.0.1:8811&room='+r.code;document.body.appendChild(f);return r.code})()
+wait:45000
+eval:JSON.stringify({members:AA_SHELL.online().room.view.members.map(function(m){return m.name+' '+m.color}),slots:AA_SHELL.online().room.view.slots.map(function(s){return s.k+':'+(s.c||'-')}).join(' ')})
+shot:01-room-two-people
+click:#h5shell button[data-act=room-start]
+until:1:20000:[ONLINE] hosting room
+wait:25000
+eval:JSON.stringify({engine:Module._aa_web_shell_state(),humans:Module._aa_web_player_count(),inGame:AA_SHELL.online().inGame,roster:AA_SHELL.online().room.view.roster.map(function(p){return p.n+(p.ai?'(bot)':'')+' '+p.c})})
+shot:02-room-game-host
+wait:8000
+eval:JSON.stringify({slots:AA_SHELL.online().room.view.slots.map(function(s){return s.k+':'+(s.c||'-')}).join(' ')})
+key:Escape
+wait:800
+click:#h5shell button[data-act=leave]
+wait:8000
+eval:JSON.stringify({screen:document.getElementById('h5shell').dataset.screen,inGame:AA_SHELL.online().room.view.inGame,members:AA_SHELL.online().room.view.members.length})
+shot:03-back-in-room
+click:#h5shell button[data-act=room-leave]
+wait:1000
+click:#h5shell button[data-act=on-scores]
+wait:2500
+shot:04-scores

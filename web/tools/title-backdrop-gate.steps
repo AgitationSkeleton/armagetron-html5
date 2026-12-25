@@ -1,0 +1,40 @@
+# Armagetron_HTML5: the title screen's bot match and the arena screen (web/page/shell-ui.js,
+# web/page/arenas.js). Served as in html5-shell-gate.steps; no relay is needed.
+# Pass: at the menus the shell reports state 1 while a bot match (engine state 2) runs
+# behind it with no text; DEATHMATCH opens the arena screen; START on Pillars starts
+# a local game on that map; Leave brings the menus and the bot match back.
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+until:1:30000:[SHELL] starting a local game
+wait:9000
+eval:JSON.stringify({shell:AA_SHELL.state(),engine:Module._aa_web_shell_state(),games:Module._aa_web_shell_games(),screen:document.getElementById('h5shell').dataset.screen})
+shot:01-title-backdrop
+wait:9000
+shot:02-title-backdrop-later
+click:#h5shell button[data-act=deathmatch]
+wait:800
+shot:03-arena-random
+eval:(function(){var s=document.getElementById('h5arena-map');s.value='pillars';s.dispatchEvent(new Event('change',{bubbles:true}));return s.value})()
+wait:400
+shot:04-arena-pillars
+click:#h5shell button[data-act=arena-start]
+until:1:20000:[SHELL] deathmatch on pillars
+wait:9000
+eval:JSON.stringify({shell:AA_SHELL.state(),engine:Module._aa_web_shell_state(),games:Module._aa_web_shell_games(),screen:document.getElementById('h5shell').dataset.screen})
+shot:05-pillars-game
+key:Escape
+wait:1000
+click:#h5shell button[data-act=leave]
+until:1:10000:[SHELL] leaving the game
+wait:9000
+eval:JSON.stringify({shell:AA_SHELL.state(),engine:Module._aa_web_shell_state(),games:Module._aa_web_shell_games(),screen:document.getElementById('h5shell').dataset.screen})
+shot:06-back-with-backdrop
+click:#h5shell button[data-act=classic]
+wait:500
+shot:06b-classic-screen
+wait:500
+click:#h5shell button[data-act=arena-start]
+until:1:40000:[SHELL] classic on
+wait:8000
+eval:JSON.stringify({shell:AA_SHELL.state(),engine:Module._aa_web_shell_state(),games:Module._aa_web_shell_games(),screen:document.getElementById('h5shell').dataset.screen})
+shot:07-random-classic

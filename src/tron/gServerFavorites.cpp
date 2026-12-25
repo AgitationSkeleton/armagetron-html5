@@ -561,6 +561,8 @@ bool gServerFavorites::IsFavorite( nServerInfoBase const * server )
 //   aa_web_shell_play(1, "")          start a local game (with the SP_* settings)
 //   aa_web_shell_play(2, "host:port") join a server
 //   aa_web_shell_play(3, "")          host a local game (web/page/lan.js has set up the links)
+//                                     (asked for during a game, each leaves it first)
+//   aa_web_shell_games()              how many of those starts have happened
 //   aa_web_shell_leave()              end the local game / leave the server
 //   aa_web_shell_config("LINE")       apply one config line, between frames
 //   aa_web_shell_state()              0 starting, 1 at the menus, 2 local game, 3 online
@@ -576,6 +578,8 @@ bool gServerFavorites::IsFavorite( nServerInfoBase const * server )
 // ===========================================================================
 #include "nSocket.h"
 #include "ePlayer.h"
+#include "eTeam.h"
+#include "eNetGameObject.h"
 #include "eTimer.h"
 #include "rScreen.h"
 #include <cstdlib>
@@ -613,6 +617,8 @@ static bool sg_webPlayLocal = false;     // a local game was asked for
 static bool sg_webHost = false;          // hosting a local game was asked for
 static bool sg_webLeave = false;         // leaving the current game was asked for
 static bool sg_webPlayAsked = false;     // a start waits for the queued config lines
+static bool sg_webPlayAfterLeave = false; // a start asked for in a game waits for the menus
+static int sg_webGames = 0;              // starts so far (the page tells its games apart by it)
 static bool sg_webAtMenus = false;       // the main menu has been reached at least once
 static std::deque< std::string > sg_webConfigQueue; // lines to apply between frames
 
@@ -677,6 +683,9 @@ void sg_WebAutoConnect()
     if ( sg_webShell )
         gLogo::SetDisplayed( false );
 
+    if ( sg_webPlayLocal || sg_webHost || sg_webConnect.Len() > 1 )
+        ++sg_webGames;
+
     if ( sg_webPlayLocal )
     {
         sg_webPlayLocal = false;
@@ -709,7 +718,10 @@ void sg_WebAutoConnect()
 // Between frames: queued config lines, then a requested leave.
 static void sg_WebShellFrame()
 {
-    while ( !sg_webConfigQueue.empty() )
+    // lines queued for a start that waits for a game to end are for that start,
+    // not for the game still running: they wait with it
+    bool holdQueue = sg_webPlayAfterLeave && sg_WebInGame();
+    while ( !holdQueue && !sg_webConfigQueue.empty() )
     {
         std::istringstream s( sg_webConfigQueue.front() );
         sg_webConfigQueue.pop_front();
@@ -731,13 +743,19 @@ static void sg_WebShellFrame()
             ret_to_MainMenu();
         }
     }
+    // a start asked for during a game (the title screen's bot match): once that
+    // game is gone, the start goes ahead like one asked for at the menus
+    if ( sg_webPlayAfterLeave && !sg_WebInGame() )
+    {
+        sg_webPlayAfterLeave = false;
+        uMenu::exitToMain = true;
+    }
 }
 static rPerFrameTask sg_webShellTask( &sg_WebShellFrame );
 
 extern "C" EMSCRIPTEN_KEEPALIVE void aa_web_shell_play( int mode, char const * target )
 {
-    if ( sg_WebInGame() )
-        return; // the page leaves first
+    bool inGame = sg_WebInGame();
     if ( mode == 1 )
         sg_webPlayLocal = true;
     else if ( mode == 3 )
@@ -746,7 +764,21 @@ extern "C" EMSCRIPTEN_KEEPALIVE void aa_web_shell_play( int mode, char const * t
         sg_webConnect = target;
     else
         return;
+    if ( inGame )
+    {
+        // leave this game first; the start follows when it is gone
+        sg_webLeave = true;
+        sg_webPlayAfterLeave = true;
+        return;
+    }
     sg_webPlayAsked = true; // sg_WebShellFrame sets exitToMain after the config queue
+}
+
+// How many games the page has started (local, hosted or joined): the page tells
+// the title screen's bot match from the game it asked for next by this.
+extern "C" EMSCRIPTEN_KEEPALIVE int aa_web_shell_games( void )
+{
+    return sg_webGames;
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE void aa_web_shell_leave( void )
@@ -784,6 +816,58 @@ extern "C" EMSCRIPTEN_KEEPALIVE int aa_web_player_count( void )
         if ( se_PlayerNetIDs( i ) && se_PlayerNetIDs( i )->IsHuman() )
             ++n;
     return n;
+}
+
+// Armagetron_HTML5: everyone in the game, for an online room's slots and list
+// (web/page/online.js): a JSON array of {n: name, c: "#rrggbb" (the cycle's
+// colour), t: "#rrggbb" (the team's, or ""), tn: team name, ai: 0|1, a: alive
+// 0|1, s: score, l: the name the ladder log uses, me: 1 for a player of this
+// page}. Names are the plain ones, without colour codes.
+extern "C" EMSCRIPTEN_KEEPALIVE char const * aa_web_lobby_players( void )
+{
+    static std::string out;
+    out = "[";
+    auto hex = []( int r, int g, int b )
+    {
+        auto c = []( int v ) { v = v < 0 ? 0 : v > 15 ? 15 : v; return v * 17; };
+        char buf[ 8 ];
+        snprintf( buf, sizeof buf, "#%02x%02x%02x", c( r ), c( g ), c( b ) );
+        return std::string( buf );
+    };
+    auto quote = []( tString const & s )
+    {
+        std::string q = "\"";
+        for ( char const * p = s; p && *p; ++p )
+        {
+            unsigned char ch = (unsigned char)*p;
+            if ( ch == '"' || ch == '\\' ) { q += '\\'; q += (char)ch; }
+            else if ( ch >= 32 && ch < 127 ) q += (char)ch;
+        }
+        return q + "\"";
+    };
+    bool first = true;
+    for ( int i = 0; i < se_PlayerNetIDs.Len() && i < 64; ++i )
+    {
+        ePlayerNetID * p = se_PlayerNetIDs( i );
+        if ( !p )
+            continue;
+        eTeam * team = p->CurrentTeam();
+        eNetGameObject * o = p->Object();
+        std::ostringstream row;
+        row << ( first ? "" : "," ) << "{\"n\":" << quote( p->GetName() )
+            << ",\"c\":\"" << hex( p->r, p->g, p->b ) << "\""
+            << ",\"t\":\"" << ( team ? hex( team->R(), team->G(), team->B() ) : std::string() ) << "\""
+            << ",\"tn\":" << quote( team ? team->Name() : tString() )
+            << ",\"ai\":" << ( p->IsHuman() ? 0 : 1 )
+            << ",\"a\":" << ( o && o->Alive() ? 1 : 0 )
+            << ",\"s\":" << p->Score()
+            << ",\"l\":" << quote( p->GetLogName() )
+            << ",\"me\":" << ( p->IsHuman() && p->Owner() == sn_myNetID ? 1 : 0 ) << "}";
+        out += row.str();
+        first = false;
+    }
+    out += "]";
+    return out.c_str();
 }
 
 // 1 while the game has one of its own menus open in a game (the chat line on T,

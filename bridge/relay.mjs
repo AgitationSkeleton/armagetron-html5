@@ -28,9 +28,9 @@ import dns from 'node:dns/promises';
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { encode, decode, TYPE } from './frame.mjs';
-import { createLobby } from './lobby.mjs';
+import { createLobby, networkOf } from './lobby.mjs';
 import { checkDestination } from './policy.mjs';
-import { DEFAULT_LIMITS, bucket, destinationWindow, ipCounter, originAllowed, parseOrigins } from './limits.mjs';
+import { DEFAULT_LIMITS, bucket, destinationWindow, ipCounter, logLimiter, originAllowed, parseOrigins } from './limits.mjs';
 import { DEFAULT_RESOURCE_HOSTS, fetchResource } from './resource.mjs';
 
 // A TESTING AID AND NOTHING ELSE, see `drop` below.
@@ -83,6 +83,12 @@ export function startRelay({
   // never resolves any other way.
   lookup = (host) => dns.lookup(host, { family: 4 }).then((r) => r.address),
 } = {}) {
+  // Lines a client can cause go through `say`, which is rate limited (limits.mjs
+  // logLimiter); `log` itself is kept for start-up and settings lines.
+  const say = logLimiter(log);
+  // The key the per-client limits count by: the address for IPv4, the /64 for
+  // IPv6 (one home connection has 2^64 IPv6 addresses to rotate through).
+  const clientKey = (ip) => networkOf(ip);
   // 'host:port=ip' -> Map('host:port' -> 'ip'). A malformed entry is ignored.
   const aliases = new Map();
   for (const entry of localAliases) {
@@ -109,7 +115,7 @@ export function startRelay({
     // end's half of "loss actually happened" -- nothing inside the page can
     // see a datagram that never arrived, so without this the loss gate would
     // pass identically against a clean relay.
-    if (dropped % 25 === 0) log('discarded ' + dropped + ' datagrams so far (--drop ' + drop + ')');
+    if (dropped % 25 === 0) say('discarded ' + dropped + ' datagrams so far (--drop ' + drop + ')');
     return true;
   };
   const loopback = host === '127.0.0.1' || host === '::1' || host === 'localhost';
@@ -149,6 +155,13 @@ export function startRelay({
     }
     return false;
   };
+  // With a list, a destination text is only worth resolving when it is a
+  // listed name or a dotted IPv4 address; anything else would be refused after
+  // the lookup anyway, and the lookup itself would be a DNS query of the
+  // client's choosing made from this server.
+  const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+  const worthResolving = (name) => !allowed.length || IPV4.test(name) ||
+    allowed.some((a) => a.host === String(name).toLowerCase());
   const blockedClientSet = new Set(blockedClients.map((s) => String(s).trim()).filter(Boolean));
   const blockedServerSet = new Set(blockedServers.map((s) => String(s).trim()).filter(Boolean));
   const serverOptedOut = (ip, port) => blockedServerSet.has(ip) || blockedServerSet.has(ip + ':' + port);
@@ -162,7 +175,7 @@ export function startRelay({
   const noteLimited = (ip) => {
     ++limited;
     // Logged in batches for the same reason as `lose` below.
-    if (limited === 1 || limited % 100 === 0) log('rate limit dropped ' + limited + ' datagrams so far (latest from ' + ip + ')');
+    if (limited === 1 || limited % 100 === 0) say('rate limit dropped ' + limited + ' datagrams so far (latest from ' + ip + ')');
   };
   if (token !== null && String(token).length < 16) {
     throw new Error('token is too short to be a secret (need at least 16 characters)');
@@ -230,10 +243,15 @@ export function startRelay({
     const printable = (u) => String(u).replace(/[^\x21-\x7e]/g, (c) => encodeURIComponent(c));
     const answer = (status, body, url) => {
       const text = typeof body === 'string';
+      // nosniff and a sandbox CSP: the body comes from a community map
+      // repository, and an XHTML document served from this origin could
+      // otherwise run script here.
       res.writeHead(status, { ...cors, 'content-type': text ? 'text/plain' : 'text/xml',
+                              'x-content-type-options': 'nosniff',
+                              'content-security-policy': "default-src 'none'; sandbox",
                               ...(status === 200 ? { 'cache-control': 'public, max-age=86400' } : {}) });
       res.end(body);
-      log('resource ' + status + ' ' + (text ? 0 : body.length) + ' ' + printable(url) + ' (' + ip + ')');
+      say('resource ' + status + ' ' + (text ? 0 : body.length) + ' ' + printable(url) + ' (' + ip + ')');
     };
     // AN ASYNC HANDLER MUST NOT THROW: in Node 22 an unhandled rejection ends
     // the process, and this is the only relay. Anything unexpected is a 500.
@@ -241,8 +259,9 @@ export function startRelay({
       const url = new URL(req.url, 'http://relay').searchParams.get('url');
       if (!url) return answer(400, 'missing ?url=', '-');
       if (resourceBuckets.size > 10_000) resourceBuckets.clear(); // bounded memory; a reset only forgives
-      if (!resourceBuckets.has(ip)) resourceBuckets.set(ip, bucket(L.resourcesPerMinute / 60, L.resourceBurst));
-      if (!resourceBuckets.get(ip).take(1)) return answer(429, 'too many map downloads, try again in a minute', url);
+      const key = clientKey(ip);
+      if (!resourceBuckets.has(key)) resourceBuckets.set(key, bucket(L.resourcesPerMinute / 60, L.resourceBurst));
+      if (!resourceBuckets.get(key).take(1)) return answer(429, 'too many map downloads, try again in a minute', url);
       if (resourcesInFlight >= L.resourceConcurrent) return answer(503, 'the relay is busy, try again', url);
       ++resourcesInFlight;
       try {
@@ -252,61 +271,73 @@ export function startRelay({
         --resourcesInFlight;
       }
     } catch (e) {
-      log('resource handler error: ' + e.message);
+      say('resource handler error: ' + e.message);
       if (!res.headersSent) { res.writeHead(500, cors); res.end(); } else res.destroy();
     }
   });
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: L.maxFrameBytes });
   // Local-game lobbies (lobby.mjs): introductions only, JSON, small frames.
-  const lobby = createLobby({ log });
+  const lobby = createLobby({ log: say });
   const lobbyWss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
   lobbyWss.on('connection', (ws) => {
     const ip = ws.clientIp;
     lobby.connect(ws, ip);
     let done = false;
-    const release = () => { if (!done) { done = true; perIp.close(ip); } };
+    const release = () => { if (!done) { done = true; perIp.close(clientKey(ip)); } };
     ws.on('close', release);
     ws.on('error', release);
   });
   server.on('upgrade', (req, socket, head) => {
+    // Node takes its own error listener off an upgraded socket; without one, a
+    // client resetting the connection mid-refusal would be an uncaught error.
+    socket.on('error', () => {});
     const ip = clientIp(req);
     if (blockedClientSet.has(ip)) {
-      log('refused a blocked player (' + ip + ')');
+      say('refused a blocked player (' + ip + ')');
       return refuse(socket, 403, 'Forbidden');
     }
     const status = admission(req);
     if (status === 403) {
-      log('refused an upgrade from origin ' + JSON.stringify(req.headers.origin || null) + ' (' + ip + ')');
+      say('refused an upgrade from origin ' + JSON.stringify(req.headers.origin || null) + ' (' + ip + ')');
       return refuse(socket, 403, 'Forbidden');
     }
     if (status !== null) {
-      log('refused an upgrade without the token from ' + ip);
+      say('refused an upgrade without the token from ' + ip);
       return refuse(socket, 401, 'Unauthorized');
     }
-    if (wss.clients.size >= L.total) {
-      log('refused an upgrade from ' + ip + ': ' + L.total + ' connections already open');
+    if (wss.clients.size + lobbyWss.clients.size >= L.total) {
+      say('refused an upgrade from ' + ip + ': ' + L.total + ' connections already open');
       return refuse(socket, 503, 'Service Unavailable');
     }
-    if (!perIp.tryOpen(ip)) {
-      log('refused an upgrade from ' + ip + ': ' + L.perIp + ' connections already open from there');
+    if (!perIp.tryOpen(clientKey(ip))) {
+      say('refused an upgrade from ' + ip + ': ' + L.perIp + ' connections already open from there');
       return refuse(socket, 429, 'Too Many Requests');
     }
+    // A handshake ws refuses (a bad key or version) never reaches 'connection',
+    // whose close handler gives the slot back; give it back here instead.
+    let accepted = false;
+    socket.once('close', () => { if (!accepted) perIp.close(clientKey(ip)); });
     const upPath = String(req.url || '').split('?')[0];
     const target = upPath === '/lobby' || upPath.endsWith('/lobby') ? lobbyWss : wss;
-    target.handleUpgrade(req, socket, head, (ws) => { ws.clientIp = ip; target.emit('connection', ws, req); });
+    target.handleUpgrade(req, socket, head, (ws) => { accepted = true; ws.clientIp = ip; target.emit('connection', ws, req); });
   });
   server.listen(port, host);
   // The server binds asynchronously; address() is null until 'listening' fires.
   const ready = new Promise((res) => server.on('listening', res));
   const all = new Set();
 
+  let udpOpen = 0; // UDP sockets made and not yet closed, for udpCount()
   wss.on('connection', (ws) => {
     ws.binaryType = 'nodebuffer';
     const ip = ws.clientIp;
     const packets = bucket(L.packetsPerSecond, L.packetBurst);
     const bytes = bucket(L.bytesPerSecond, L.byteBurst);
+    const binds = bucket(L.bindsPerSecond, L.bindBurst);
     const destinations = destinationWindow(L.destinationsPerMinute);
-    const sockets = new Map(); // handle -> dgram socket
+    // handle -> dgram socket, from the BIND on (not from when the bind
+    // finishes), so a second BIND of the handle or a disconnect in between
+    // always finds it.
+    const sockets = new Map();
     all.add(sockets);
     const resolved = new Map(); // host text -> ip. A DNS CACHE AND NOTHING ELSE.
     // handle -> Map<"ip:port", the address text the client actually sent to>.
@@ -322,42 +353,65 @@ export function startRelay({
     // the same defect class as the client-side critical already fixed in this
     // milestone, so it is keyed the same way: to the destination the datagram
     // was actually sent to, not to a guess made backwards from the reply.
+    //
+    // It is also the filter for replies: a datagram from an address this
+    // handle never sent to is dropped, like a NAT would, so nobody else on the
+    // internet can push datagrams into the page through the relay's port.
     const peers = new Map();
     const sentTo = new Map(); // "ip:port" -> datagrams this connection sent there (the playing log)
+    // Per-connection maps grow with each new destination; with no server list
+    // a long session could add without end, so each is capped, oldest out.
+    const MAP_CAP = 1024;
+    const remember = (map, key, value) => {
+      if (!map.has(key) && map.size >= MAP_CAP) map.delete(map.keys().next().value);
+      map.set(key, value);
+    };
+    let tornDown = false;
 
-    const send = (frame) => { if (ws.readyState === ws.OPEN) ws.send(encode(frame)); };
+    const send = (frame) => {
+      if (ws.readyState !== ws.OPEN) return;
+      // A page that does not read: drop datagrams rather than buffer them.
+      if (frame.type === TYPE.DATA && ws.bufferedAmount > L.sendBufferBytes) return;
+      ws.send(encode(frame));
+    };
     const fail = (handle, reason) => send({ type: TYPE.ERROR, handle, port: 0, addr: '', payload: Buffer.from(reason, 'ascii') });
 
-    ws.on('message', async (raw) => {
+    const onFrame = async (raw) => {
       let f;
       try {
         f = decode(Buffer.from(raw));
       } catch (e) {
-        log('dropped a bad frame: ' + e.message);
+        say('dropped a bad frame from ' + ip + ': ' + e.message);
         return;
       }
 
       if (f.type === TYPE.BIND) {
         if (sockets.has(f.handle)) return fail(f.handle, 'handle ' + f.handle + ' is already bound');
-        if (peers.size >= L.socketsPerConnection) {
+        if (sockets.size >= L.socketsPerConnection) {
           return fail(f.handle, 'too many sockets on one connection (limit ' + L.socketsPerConnection + ')');
         }
+        if (!binds.take(1)) return fail(f.handle, 'too many binds, slow down');
         const sock = dgram.createSocket('udp4');
-        peers.set(f.handle, new Map());
+        ++udpOpen;
+        sock.once('close', () => { --udpOpen; });
+        sockets.set(f.handle, sock);
+        const byPeer = new Map();
+        peers.set(f.handle, byPeer);
         sock.on('message', (msg, rinfo) => {
           // Echo back the text the client used for this peer, not rinfo.address:
           // the client cannot resolve names and matches replies by that text.
           // Keyed by ip:port, i.e. by the destination we sent to, so two names
           // on one IP cannot be confused with each other.
-          const byPeer = peers.get(f.handle);
-          const addr = (byPeer && byPeer.get(rinfo.address + ':' + rinfo.port)) || rinfo.address;
+          const addr = byPeer.get(rinfo.address + ':' + rinfo.port);
+          if (addr === undefined) return; // not a peer this handle sent to
           if (lose()) return;
           send({ type: TYPE.DATA, handle: f.handle, port: rinfo.port, addr, payload: msg });
         });
-        sock.on('error', (e) => { log('udp error on handle ' + f.handle + ': ' + e.message); });
+        sock.on('error', (e) => { say('udp error on handle ' + f.handle + ': ' + e.message); });
         sock.bind(0, () => {
-          sockets.set(f.handle, sock);
-          log('handle ' + f.handle + ' bound to udp port ' + sock.address().port);
+          // CLOSE, a second BIND or a disconnect may have come first.
+          if (tornDown || sockets.get(f.handle) !== sock) return;
+          say('handle ' + f.handle + ' bound to udp port ' + sock.address().port);
           send({ type: TYPE.BOUND, handle: f.handle, port: sock.address().port, addr: '' });
         });
         return;
@@ -380,6 +434,7 @@ export function startRelay({
           return fail(f.handle, 'too many new destinations this minute (limit ' + L.destinationsPerMinute + ')');
         }
         const alias = aliases.get(String(f.addr).toLowerCase() + ':' + f.port);
+        if (!alias && !worthResolving(f.addr)) return fail(f.handle, 'this relay only carries players to its own server');
         let dst = alias || resolved.get(f.addr);
         if (!dst) {
           try {
@@ -396,30 +451,36 @@ export function startRelay({
         if (serverOptedOut(dst, f.port)) {
           return fail(f.handle, 'server ' + dst + ':' + f.port + ' does not take web players (its owner opted out)');
         }
+        // The lookups above wait; the handle may have been closed (or the
+        // page gone) meanwhile, and sending on a closed socket throws.
+        if (tornDown || sockets.get(f.handle) !== sock) return;
         // CACHE ONLY WHAT THE POLICY LET THROUGH. Caching before the check
         // meant a refused destination was remembered anyway, so the cache
         // filled up with names the relay will never send to and a later
         // policy change would be answered from stale state.
-        if (!alias) resolved.set(f.addr, dst);
+        if (!alias) remember(resolved, f.addr, dst);
         const byPeer = peers.get(f.handle);
-        if (byPeer) byPeer.set(dst + ':' + f.port, f.addr);
+        if (byPeer) remember(byPeer, dst + ':' + f.port, f.addr);
         const key = dst + ':' + f.port;
         const n = (sentTo.get(key) || 0) + 1;
-        sentTo.set(key, n);
+        remember(sentTo, key, n);
         if (n === PLAYING_AFTER) log(ip + ' is playing on ' + key);
         if (lose()) return;
         sock.send(f.payload, f.port, dst);
-        return;
       }
+    };
+    // AN ASYNC HANDLER MUST NOT THROW: an unhandled rejection ends the
+    // process, and with it every player's game.
+    ws.on('message', (raw) => {
+      onFrame(raw).catch((e) => say('frame handler error: ' + e.message));
     });
 
-    let tornDown = false;
     const teardown = () => {
       // 'error' is followed by 'close', so this runs twice; the IP slot must
       // be given back exactly once.
       if (tornDown) return;
       tornDown = true;
-      perIp.close(ip);
+      perIp.close(clientKey(ip));
       for (const sock of sockets.values()) sock.close();
       sockets.clear();
       peers.clear();
@@ -433,6 +494,7 @@ export function startRelay({
     ready,
     get port() { return server.address().port; },
     socketCount() { let n = 0; for (const s of all) n += s.size; return n; },
+    udpCount() { return udpOpen; },
     droppedCount() { return dropped; },
     limitedCount() { return limited; },
     close() {

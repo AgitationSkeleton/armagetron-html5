@@ -21,6 +21,10 @@ function isReserved(ip) {
   if (a === 192 && b === 168) return true;               // private
   if (a === 169 && b === 254) return true;               // link-local
   if (a === 100 && b >= 64 && b <= 127) return true;     // carrier-grade NAT
+  if (a === 192 && b === 0 && (o[2] === 0 || o[2] === 2)) return true; // IETF, TEST-NET-1
+  if (a === 198 && (b === 18 || b === 19)) return true;  // benchmarking
+  if (a === 198 && b === 51 && o[2] === 100) return true; // TEST-NET-2
+  if (a === 203 && b === 0 && o[2] === 113) return true;  // TEST-NET-3
   if (a >= 224) return true;                             // multicast and above
   return false;
 }

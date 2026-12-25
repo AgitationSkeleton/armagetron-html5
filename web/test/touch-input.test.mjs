@@ -89,6 +89,7 @@ test('geometry: driving pad, look zone, tap slop', () => {
   assert.equal(T.driveKeyAt(250, 600, pad, 750), 'ArrowRight');
   assert.equal(T.driveKeyAt(250, 744, pad, 750), 'ArrowDown', '6 px of slop above the brake');
   assert.equal(T.driveKeyAt(250, 743, pad, 750), 'ArrowRight');
+  assert.equal(T.driveKeyAt(250, 790, pad, null), 'ArrowRight', 'no brake bar: the halves go to the bottom');
 
   const zone = { left: 0, top: 0, width: 400, height: 400 };
   assert.equal(T.lookBitAt(10, 10, zone), 1);
@@ -126,4 +127,19 @@ test('Enter is chat in a round: the pad, the tap and the label follow one rule',
   assert.equal(T.enterOpensChat(st(true, ctx(false, true))), false, 'driving');
   assert.equal(T.enterOpensChat(st(true, ctx(true, false))), false, 'a menu');
   assert.equal(T.enterOpensChat(st(false, ctx(false, false))), false, 'local game or connecting');
+});
+
+test('swipe: a stroke sideways turns, a stroke down holds the brake', () => {
+  const P = T.SWIPE_PX;
+  const s = { x: 100, y: 100, brake: false };
+  assert.deepEqual({ ...T.swipeMove(s, 100 + P - 1, 100, { brake: true }) }, { turn: null, brake: false });
+  assert.deepEqual({ ...T.swipeMove(s, 100 + P, 104, { brake: true }) }, { turn: 'ArrowRight', brake: false });
+  assert.equal(T.swipeMove(s, 100 + 2 * P, 104, { brake: true }).turn, null, 'a long flick stays one turn');
+  assert.equal(T.swipeMove(s, 100 + 3 * P, 104, { brake: true }).turn, 'ArrowRight', 'carried on twice as far: a second turn');
+  assert.equal(T.swipeMove(s, 100 + 2 * P, 104, { brake: true }).turn, 'ArrowLeft', 'back the other way');
+  assert.deepEqual({ ...T.swipeMove(s, 100 + 2 * P, 104 + P, { brake: true }) }, { turn: null, brake: true });
+  assert.equal(T.swipeMove(s, 100 + 2 * P, 104 + P + 10, { brake: true }).brake, true, 'held');
+  assert.equal(T.swipeMove(s, 100 + 2 * P, 104, { brake: true }).brake, false, 'stroked back up');
+  const n = { x: 0, y: 0, brake: false };
+  assert.equal(T.swipeMove(n, 0, 3 * P, { brake: false }).brake, false, 'no brake when the brake is off');
 });

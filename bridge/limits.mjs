@@ -39,6 +39,16 @@ export const DEFAULT_LIMITS = Object.freeze({
   // Upstream fetches in flight at once, across all clients, so a crowd cannot
   // turn the relay into a download mirror.
   resourceConcurrent: 8,
+  // UDP sockets one connection may open per second (BIND), with a burst. The
+  // client binds once or twice per session; a BIND/CLOSE loop is abuse.
+  bindsPerSecond: 1,
+  bindBurst: 16,
+  // The largest WebSocket message the game socket takes: a frame header, a
+  // 255-byte address and the largest UDP payload. Bigger closes the connection.
+  maxFrameBytes: 7 + 255 + 65507,
+  // Datagrams for a page that is not reading are dropped once this many bytes
+  // wait to be sent to it, instead of piling up in the relay's memory.
+  sendBufferBytes: 1_000_000,
 });
 
 // A token bucket: `rate` tokens a second, holding at most `burst`.
@@ -54,6 +64,20 @@ export function bucket(rate, burst, now = Date.now) {
       tokens -= n;
       return true;
     },
+  };
+}
+
+// Log lines a client can cause (bad frames, refused upgrades and so on) go
+// through this, so nobody can fill the disk with them: `burst` lines at once,
+// then `rate` a second. What it holds back is counted in the next line it lets
+// through.
+export function logLimiter(log, { rate = 5, burst = 50, now = Date.now } = {}) {
+  const b = bucket(rate, burst, now);
+  let held = 0;
+  return (m) => {
+    if (!b.take(1)) { ++held; return; }
+    if (held) { log('(' + held + ' log lines held back)'); held = 0; }
+    log(m);
   };
 }
 

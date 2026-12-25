@@ -63,6 +63,29 @@ var AAShellUI = (function () {
                  'SP_LIMIT_SCORE 100000', 'SP_TEAM_MAX_PLAYERS 10', 'RESPAWN_TIME -1', 'RESPAWN_MATCH 0',
                  'CYCLE_INVULNERABLE_TIME 0'],
   };
+  // The arena screen's match choices for each mode: bots (classic's 'auto' adds a
+  // bot each time you win, the stock behaviour), the time limit in minutes and the
+  // score to win (0 = none). First in each list is the default.
+  var MATCH_CHOICES = {
+    deathmatch: { bots: [4, 1, 2, 3, 6, 8], time: [5, 3, 10, 20, 30, 0], score: [25, 10, 50, 100, 0] },
+    classic:    { bots: ['auto', 1, 2, 3, 4, 6, 8], time: [30, 5, 10, 20, 0], score: [0, 5, 10, 20, 50] },
+  };
+  // a mode's choices made whole, then its config lines (after PRESETS)
+  var matchConfig = function (mode, raw) {
+    var ch = MATCH_CHOICES[mode] || MATCH_CHOICES.deathmatch, c = {};
+    raw = raw || {};
+    ['bots', 'time', 'score'].forEach(function (k) {
+      var v = raw[k];
+      if (v !== 'auto' && v !== undefined && v !== null && v !== '') v = +v;
+      c[k] = ch[k].indexOf(v) >= 0 ? v : ch[k][0];
+    });
+    return c;
+  };
+  var matchLines = function (mode, c) {
+    var auto = c.bots === 'auto';
+    return ['SP_NUM_AIS ' + (auto ? 1 : c.bots), 'SP_AUTO_AIS ' + (auto ? 1 : 0),
+            'SP_LIMIT_TIME ' + (c.time || 100000), 'SP_LIMIT_SCORE ' + (c.score || 100000)];
+  };
   // ---- local players (split screen) --------------------------------------------
   // VIEWPORT_CONF: 0 one screen, 2 side by side, 3 three (one on top), 5 four.
   // The keyboard is shared: player 1 WASD (+ Q/E glance), player 2 the arrows,
@@ -104,9 +127,15 @@ var AAShellUI = (function () {
   };
   var LAYOUT_NAMES = { wasd: 'WASD', arrows: 'Arrows', ijkl: 'IJKL', numpad: 'Numpad', none: 'None' };
   var SPLIT_KEYS = ['wasd', 'arrows', 'ijkl', 'numpad'];
+  // ---- arenas (web/page/arenas.js): 'random' or a preset, and a size ------------------
+  var Arenas = typeof AAArenas !== 'undefined' ? AAArenas : null;
+  var ARENA_IDS = ['random'].concat(Arenas ? Arenas.PRESETS.map(function (a) { return a.id; }) : ['grid']);
+  var ARENA_SIZES = ['small', 'medium', 'large', 'huge'];
   var SPLIT_CHOICES = { n: [2, 3, 4], mode: ['deathmatch', 'rounds'], bots: [0, 1, 2, 3, 4, 6, 8],
-                        teams: ['ffa', 'coop'], time: [3, 5, 10, 20, 0], kills: [10, 25, 50, 0], rounds: [5, 10, 20] };
-  var SPLIT_DEFAULT = { n: 2, mode: 'deathmatch', bots: 2, teams: 'ffa', time: 5, kills: 25, rounds: 10 };
+                        teams: ['ffa', 'coop'], time: [3, 5, 10, 20, 0], kills: [10, 25, 50, 0], rounds: [5, 10, 20],
+                        arena: ARENA_IDS, size: ARENA_SIZES };
+  var SPLIT_DEFAULT = { n: 2, mode: 'deathmatch', bots: 2, teams: 'ffa', time: 5, kills: 25, rounds: 10,
+                        arena: 'grid', size: 'medium' };
   // A saved (or half-saved, or edited) setup made whole: every value one of the choices.
   var splitConfig = function (raw) {
     raw = raw || {};
@@ -207,7 +236,17 @@ var AAShellUI = (function () {
                      'SP_AUTO_AIS 0', 'SP_AUTO_IQ 0', 'SP_AI_IQ 100', 'SP_MIN_PLAYERS 0',
                      'SP_LIMIT_TIME 100000', 'SP_LIMIT_ROUNDS 100000', 'SP_LIMIT_SCORE 100000',
                      'SP_TEAM_MAX_PLAYERS 1', 'RESPAWN_TIME -1', 'RESPAWN_MATCH 0',
-                     'CYCLE_INVULNERABLE_TIME 0', 'SHOW_HUD 0'];
+                     'CYCLE_INVULNERABLE_TIME 0', 'SHOW_HUD 0',
+                     'MAP_FILE Anonymous/polygon/regular/square-1.0.1.aamap.xml', 'SP_SIZE_FACTOR -3'];
+  // THE TITLE SCREEN'S BACKGROUND: the screensaver's match, four bots, behind the
+  // menus, with nothing written over it (no HUD, names over the cycles, chat, kill
+  // feed or minimap). The arena changes every BACKDROP_TURN ms (from the next round).
+  var BACKDROP = SCREENSAVER.concat(['SP_NUM_AIS 4', 'SPECTATOR_HIDE_TEXT 1', 'FADEOUT_NAME_DELAY 0', 'MINIMAP 0',
+                                     'SPECTATOR_AUTO_CAMERA 1']);
+  var BACKDROP_UNDO = ['FADEOUT_NAME_DELAY 5'];      // config/settings_visual.cfg; settingLines() has the rest
+  var BACKDROP_TURN = 75000;
+  var BACKDROP_SCREENS = { main: 1, settings: 1, split: 1, local: 1, arena: 1, online: 1, host: 1, find: 1, room: 1, scores: 1,
+                           joincode: 1, password: 1, servers: 1 };
   var IDLE = { off: 0, '1': 1, '3': 3, '10': 10 };
   var SAVER_BLOCKED = /^(Enter|t|T|b|B|`|~|\^|F2)$/;
 
@@ -237,10 +276,10 @@ var AAShellUI = (function () {
   var enabled = params.get('shell') !== '0';
 
   // THE RELAY IS CHOSEN BEFORE THE GAME STARTS: web/library_bridge.js reads ?bridge=
-  // once. A page opened without one gets the saved (or default) relay by
+  // once. A page opened without one gets the built-in relay (defaultRelay) by
   // reloading once with it, before anything else has loaded.
   if (enabled && !params.get('bridge') && !params.get('nobridge')) {
-    var relay = get('relay', defaultRelay());
+    var relay = defaultRelay();
     if (relay && validRelay(relay)) {
       params.set('bridge', relay);
       location.replace(location.pathname + '?' + params.toString() + location.hash);
@@ -275,17 +314,51 @@ var AAShellUI = (function () {
     };
     var state = function () { var f = Module['_aa_web_shell_state']; return f ? f() : -1; };
     var config = function (lines) { lines.forEach(function (l) { call('aa_web_shell_config', ['string'], [l]); }); };
+    // The page's own view of the game: which kind of game runs. 'bg' is the title
+    // screen's bot match, which counts as being at the menus; 'saver' the
+    // screensaver; 'real' anything a player started. pendingKind is the kind of
+    // the start asked for and not seen yet (aa_web_shell_games counts starts).
+    var games = function () { var f = Module['_aa_web_shell_games']; return f ? f() : 0; };
+    var running = null, pendingKind = null, lastGames = -1;
+    // a start seen (the count went up) whose game has not been seen running yet: the drop to
+    // the menus that came with it is the old game leaving, not the new one ending
+    var freshStart = false;
+    var play = function (kind, mode, target) {
+      pendingKind = kind;
+      call('aa_web_shell_play', ['number', 'string'], [mode, target || '']);
+    };
+    // A local start from the title screen's match: the match winds down first, so
+    // "Starting..." covers it until the new game is there (tick).
+    var starting = false;
+    var showStart = function () {
+      if (running === 'bg' && state() >= 2) {
+        starting = true;
+        $('h5joining').textContent = 'Starting\u2026';
+        show('connecting');
+      } else show('none');
+    };
+    var atMenus = function () { var s = state(); return s === 1 || (s >= 2 && running === 'bg' && !pendingKind); };
+    var inGame = function () { return lastState >= 2 && running !== 'bg'; };
+
+    // ---- arenas --------------------------------------------------------------------
+    // A random arena that was not written yet would name a missing file in a saved
+    // MAP_FILE, so one is written now; presets are written when first used.
+    if (Arenas) { try { Arenas.write(Module.FS, Arenas.build('random')); } catch (e) { /* no FS yet */ } }
+    var arenaReady = function (arena) { if (Arenas) Arenas.write(Module.FS, arena); return arena; };
+    var arenaLines = function (arena, size, hosted) { return Arenas ? Arenas.lines(arenaReady(arena), size, hosted) : []; };
+    var arenaBuild = function (id) { return Arenas ? Arenas.build(id) : null; };
 
     var screen = 'main';      // main | settings | pause | connecting | engine
     var lastState = -1;
     var applied = false;
     var joinStarted = 0;
+    var joinGaveUp = 0;       // a join given up: the engine needs a moment to drop it before the backdrop
 
     var paused = false;
     var show = function (name) {
       screen = name;
       // an offline game stops while its menu (or settings from it) is open
-      var wantPause = (name === 'pause' || name === 'settings') && state() === 2;
+      var wantPause = (name === 'pause' || name === 'settings') && state() === 2 && running !== 'bg';
       if (wantPause !== paused) { paused = wantPause; call('aa_web_shell_pause', ['number'], [wantPause ? 1 : 0]); }
       if (name === 'pause' && typeof pauseNote === 'function') pauseNote();
       var pt = document.querySelector('#h5shell .h5-screen[data-name="pause"] .h5-title');
@@ -296,7 +369,10 @@ var AAShellUI = (function () {
       root.classList.toggle('h5-hidden', name === 'none' || name === 'engine');
       $('h5engine').hidden = name !== 'engine';
       var first = root.querySelector('.h5-screen[data-name="' + name + '"] .h5-focus');
-      if (first) first.focus();
+      // never pop a phone's keyboard by focusing a text box the player didn't tap
+      var typing = first && first.tagName === 'INPUT' && /^(text|password|search)$/i.test(first.type);
+      var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+      if (first && !(typing && coarse)) first.focus();
     };
     var status = function (text, warn) { var s = $('h5status'); s.textContent = text || ''; s.classList.toggle('h5-warn', !!warn); };
 
@@ -350,6 +426,8 @@ var AAShellUI = (function () {
                    'KEYBOARD ' + mk(5) + ' PLAYER_BIND WEB_CAMERA_FARTHER 1');
       }
       lines = lines.concat(mapLines());
+      lines.push('FILM_MUSIC_CUES ' + (get('cues', 'on') === 'on' ? 1 : 0));
+      lines.push('CONSOLE_LADDER_LOG 1');      // (the score board reads kills and deaths from it)
       lines.push('SPECTATOR_AUTO_CAMERA ' + (get('autocam', 'auto') === 'auto' ? 1 : 0),
                  'SPECTATOR_HIDE_TEXT ' + (get('spectext', 'hide') === 'hide' ? 1 : 0));
       return lines;
@@ -370,6 +448,12 @@ var AAShellUI = (function () {
       mode: { deathmatch: 'Deathmatch (respawn)', rounds: 'Rounds (last one standing)' },
       teams: { ffa: 'Free for all', coop: 'Players vs bots' },
     };
+    var SPLIT_FIELDS = ['n', 'mode', 'bots', 'teams', 'time', 'kills', 'rounds', 'arena', 'size'];
+    var arenaName = function (id) {
+      if (id === 'random') return 'Random';
+      var a = Arenas && Arenas.PRESETS.filter(function (q) { return q.id === id; })[0];
+      return a ? a.name : id;
+    };
     var fillChoice = function (id, key, label) {
       var sel = $(id);
       if (!sel.options.length) SPLIT_CHOICES[key].forEach(function (v) { sel.add(new Option(label(v), v)); });
@@ -383,7 +467,9 @@ var AAShellUI = (function () {
       fillChoice('h5sp-time', 'time', function (v) { return v ? v + ' min' : 'None'; });
       fillChoice('h5sp-kills', 'kills', function (v) { return v ? String(v) : 'None'; });
       fillChoice('h5sp-rounds', 'rounds', String);
-      ['n', 'mode', 'bots', 'teams', 'time', 'kills', 'rounds'].forEach(function (k) { $('h5sp-' + k).value = String(c[k]); });
+      fillChoice('h5sp-arena', 'arena', arenaName);
+      fillChoice('h5sp-size', 'size', function (v) { return Arenas ? Arenas.SIZE_NAMES[v] : v; });
+      SPLIT_FIELDS.forEach(function (k) { $('h5sp-' + k).value = String(c[k]); });
       var rows = $('h5sp-rows');
       if (!rows.children.length) {
         for (var i = 1; i <= 4; i++) {
@@ -420,7 +506,7 @@ var AAShellUI = (function () {
     };
     var readSplit = function () {
       var raw = {};
-      ['n', 'mode', 'bots', 'teams', 'time', 'kills', 'rounds'].forEach(function (k) { raw[k] = $('h5sp-' + k).value; });
+      SPLIT_FIELDS.forEach(function (k) { raw[k] = $('h5sp-' + k).value; });
       raw.p = [1, 2, 3, 4].map(function (i) {
         return { name: $('h5sp-name-' + i).value, color: $('h5sp-color-' + i).value,
                  keys: $('h5sp-keys-' + i).value, pad: $('h5sp-pad-' + i).value };
@@ -438,17 +524,20 @@ var AAShellUI = (function () {
       $('h5spstatus').classList.toggle('h5-warn', problems.length > 0);
       $('h5spstatus').textContent = problems[0] || '';
       if (problems.length) return;
-      if (state() !== 1) return;
+      if (!atMenus()) return;
       if (saver) endSaver();
+      leaveBackdrop();
       splitOn = true;
       padMap = splitPadMap(c);
       config(settingLines());
       config(splitMatchLines(c));
+      var sa = arenaBuild(c.arena);
+      if (sa) config(arenaLines(sa, c.size));
       call('aa_web_save_config', [], []);
-      call('aa_web_shell_play', ['number', 'string'], [1, '']);
+      play('real', 1);
       console.log('[SPLIT] ' + c.n + ' players, ' + c.mode + ', ' + c.bots + ' bots, pads ' + padMap.join(','));
       status('');
-      show('none');
+      showStart();
     };
     var endSplit = function () {
       if (!splitOn) return;
@@ -473,9 +562,15 @@ var AAShellUI = (function () {
       $('h5map').value = get('map', 'off');
       $('h5mapsize').value = get('mapsize', 'medium');
       $('h5idle').value = get('idle', 'off');
+      $('h5titlebg').value = get('titlebg', 'live');
+      $('h5cues').value = get('cues', 'on');
       $('h5autocam').value = get('autocam', 'auto');
       $('h5spectext').value = get('spectext', 'hide');
-      $('h5relay').value = get('relay', params.get('bridge') || defaultRelay());
+      // Settings > Touch (web/page/touch-prefs.js has the keys and defaults)
+      var tp = typeof AATouchPrefs !== 'undefined' ? AATouchPrefs.load(store) : null;
+      Array.prototype.forEach.call(root.querySelectorAll('[data-touch]'), function (sel) {
+        if (tp) sel.value = tp[sel.dataset.touch];
+      });
     };
     var saveSettings = function () {
       put('name', cleanName($('h5name').value));
@@ -489,45 +584,107 @@ var AAShellUI = (function () {
       if ($('h5map').value !== 'off') put('mapLast', $('h5map').value);
       put('mapsize', $('h5mapsize').value);
       put('idle', $('h5idle').value);
+      put('titlebg', $('h5titlebg').value);
+      put('cues', $('h5cues').value);
+      if (!backdropWanted()) leaveBackdrop(true);
       put('autocam', $('h5autocam').value);
       put('spectext', $('h5spectext').value);
       config(settingLines());
       film();
       call('aa_web_save_config', [], []);
-      var r = $('h5relay').value.trim();
-      if (changedLook || (r && validRelay(r) && r !== (params.get('bridge') || ''))) {
-        if (r && validRelay(r)) {
-          put('relay', r);
-          params.set('bridge', r);
-        }
-        location.replace(location.pathname + '?' + params.toString());  // the relay needs a fresh start
+      if (changedLook) {
+        location.replace(location.pathname + '?' + params.toString());  // the look needs a fresh start
         return;
       }
-      show(lastState >= 2 ? 'pause' : 'main');
+      show(inGame() ? 'pause' : 'main');
     };
 
     // ---- actions ---------------------------------------------------------------
     var saver = false;
-    var playLocal = function (preset) {
-      if (state() !== 1) return;
+    var playLocal = function (preset, arena, size, match) {
+      if (!atMenus()) return;
       if (saver) endSaver();
+      leaveBackdrop();
       endSplit();
       config(settingLines());
       config(PRESETS[preset] || PRESETS.deathmatch);
-      call('aa_web_shell_play', ['number', 'string'], [1, '']);
+      if (match) config(matchLines(preset, match));
+      startScoring(preset, arena ? arena.id : 'grid', match ? (match.bots === 'auto' ? 1 : match.bots) : 4);
+      config(arenaLines(arena || arenaBuild('grid') || { path: Arenas ? Arenas.STOCK : '' }, size || 'medium'));
+      var fromBg = running === 'bg';
+      play('real', 1);
+      console.log('[SHELL] ' + preset + ' on ' + (arena ? arena.id + (arena.seed !== undefined ? ' ' + arena.seed : '') : 'grid') + ', ' + (size || 'medium'));
       status('');
-      show('none');
+      if (fromBg) { running = 'bg'; showStart(); } else show('none');
     };
+
+    // ---- the arena screen: a mode asks for its arena and size before it starts --------
+    var arenaMode = 'deathmatch', arenaPick = null;
+    var ARENA_TITLES = { deathmatch: 'DEATHMATCH', classic: 'CLASSIC' };
+    var showArena = function (mode) {
+      arenaMode = mode;
+      $('h5arena-title').textContent = ARENA_TITLES[mode] || 'PLAY';
+      var sel = $('h5arena-map'), sz = $('h5arena-size');
+      if (!sel.options.length) {
+        ARENA_IDS.forEach(function (id) { sel.add(new Option(arenaName(id), id)); });
+        ARENA_SIZES.forEach(function (s) { sz.add(new Option(Arenas ? Arenas.SIZE_NAMES[s] : s, s)); });
+      }
+      var id = get('arena', 'random');
+      sel.value = ARENA_IDS.indexOf(id) >= 0 ? id : 'random';
+      sz.value = ARENA_SIZES.indexOf(get('arenaSize', 'medium')) >= 0 ? get('arenaSize', 'medium') : 'medium';
+      var m = matchConfig(mode, (function () { try { return JSON.parse(get('match.' + mode, '{}')); } catch (e) { return {}; } })());
+      var ch = MATCH_CHOICES[mode] || MATCH_CHOICES.deathmatch;
+      var fill = function (id, list, label) {
+        var s = $(id);
+        s.innerHTML = '';
+        list.forEach(function (v) { s.add(new Option(label(v), v)); });
+      };
+      fill('h5arena-bots', ch.bots, function (v) { return v === 'auto' ? 'Auto (one more each win)' : String(v); });
+      fill('h5arena-time', ch.time, function (v) { return v ? v + ' min' : 'None'; });
+      fill('h5arena-score', ch.score, function (v) { return v ? String(v) : 'None'; });
+      $('h5arena-scorelabel').firstChild.nodeValue = mode === 'classic' ? 'Points to win ' : 'Kills to win ';
+      $('h5arena-bots').value = String(m.bots);
+      $('h5arena-time').value = String(m.time);
+      $('h5arena-score').value = String(m.score);
+      arenaPick = null;
+      arenaShow();
+      show('arena');
+    };
+    // the picture and the words for the arena chosen; a random one is rolled here,
+    // so the game is played on the one in the picture
+    var arenaShow = function (reroll) {
+      var id = $('h5arena-map').value;
+      if (!arenaPick || reroll || arenaPick.id !== id) arenaPick = arenaBuild(id);
+      var desc = id === 'random' ? 'A new layout every game.'
+        : ((Arenas && Arenas.PRESETS.filter(function (q) { return q.id === id; })[0]) || {}).desc || '';
+      $('h5arena-desc').textContent = desc;
+      $('h5arena-preview').innerHTML = arenaPick && Arenas ? Arenas.preview(arenaPick) : '';
+      $('h5arena-reroll').hidden = id !== 'random';
+    };
+    var arenaMatch = function () {
+      return matchConfig(arenaMode, { bots: $('h5arena-bots').value, time: $('h5arena-time').value, score: $('h5arena-score').value });
+    };
+    var saveArena = function () {
+      put('arena', $('h5arena-map').value);
+      put('arenaSize', $('h5arena-size').value);
+      put('match.' + arenaMode, JSON.stringify(arenaMatch()));
+    };
+    var startArena = function () {
+      saveArena();
+      playLocal(arenaMode, arenaPick || arenaBuild($('h5arena-map').value), $('h5arena-size').value, arenaMatch());
+    };
+
     var join = function (target) {
-      if (state() !== 1) return;
+      if (!atMenus()) return;
       if (saver) endSaver();
       endSplit();
-      if (!params.get('bridge')) { status('No relay set (Settings).', true); return; }
+      if (!params.get('bridge')) { status('No relay.', true); return; }
       if (!validHost(target)) { status('Enter a host or host:port.', true); return; }
       if (target.indexOf(':') < 0) target += ':4534';
       if (onPublicRelay() && target.toLowerCase() !== VIOS) { status('The public relay only joins ' + VIOS + '.', true); return; }
       put('lastHost', target);
-      call('aa_web_shell_play', ['number', 'string'], [2, target]);
+      leaveBackdrop();
+      play('real', 2, target);
       joinStarted = Date.now();
       $('h5joining').textContent = 'Joining ' + target + '...';
       show('connecting');
@@ -571,6 +728,13 @@ var AAShellUI = (function () {
       if (!$('h5lan-name').value) $('h5lan-name').value = get('lanName', '');
       $('h5lan-mode').value = get('lanMode', 'deathmatch');
       $('h5lan-bots').value = get('lanBots', '2');
+      var la = $('h5lan-arena'), ls = $('h5lan-size');
+      if (!la.options.length) {
+        ARENA_IDS.forEach(function (id) { la.add(new Option(id === 'random' ? 'Random preset' : arenaName(id), id)); });
+        ARENA_SIZES.forEach(function (s) { ls.add(new Option(Arenas ? Arenas.SIZE_NAMES[s] : s, s)); });
+      }
+      la.value = ARENA_IDS.indexOf(get('lanArena', 'grid')) >= 0 ? get('lanArena', 'grid') : 'grid';
+      ls.value = ARENA_SIZES.indexOf(get('lanSize', 'medium')) >= 0 ? get('lanSize', 'medium') : 'medium';
       root.classList.toggle('h5-has-bt', !!(Lan && Lan.btAvailable()));
       var codeBox = $('h5lan-code');
       codeBox.placeholder = direct() ? 'ADDRESS' : 'ROOM CODE';
@@ -587,9 +751,11 @@ var AAShellUI = (function () {
       put('lanName', cleanTitle($('h5lan-name').value));
       put('lanMode', $('h5lan-mode').value);
       put('lanBots', $('h5lan-bots').value);
+      put('lanArena', $('h5lan-arena').value);
+      put('lanSize', $('h5lan-size').value);
     };
     var hostLan = function (how) {
-      if (!Lan || state() !== 1) return;
+      if (!Lan || !atMenus()) return;
       saveLan();
       if (saver) endSaver();
       endSplit();
@@ -597,23 +763,33 @@ var AAShellUI = (function () {
       lanStatus('Hosting...');
       var started = how === 'bt' ? Lan.btHost(name) : direct() ? Lan.hostUdp(name) : Lan.hostWifi(params.get('bridge'), name);
       started.then(function () {
+        leaveBackdrop();
         config(settingLines());
         config(lanMatchLines($('h5lan-mode').value, $('h5lan-bots').value, name));
-        call('aa_web_shell_play', ['number', 'string'], [3, '']);
+        // a hosted game: presets only (each phone has the same files); random picks one
+        var id = $('h5lan-arena').value;
+        if (id === 'random') id = ARENA_IDS[1 + Math.floor(Math.random() * (ARENA_IDS.length - 1))];
+        var la = arenaBuild(id);
+        if (la) config(arenaLines(la, $('h5lan-size').value, true));
+        play('real', 3);
+        var hosting = true;
         console.log('[SHELL] hosting a local game over ' + (how === 'bt' ? 'Bluetooth' : Lan.kind() === 'udp' ? 'Wi-Fi (direct, port ' + Lan.udpInfo().port + ')' : 'Wi-Fi') + (Lan.code() ? ', room ' + Lan.code() : ''));
         lanStatus('');
         status('');
-        show('none');
+        if (hosting) showStart();
       }).catch(function (e) { lanStatus(e.message, true); });
     };
     var joinLan = function (linking) {
-      if (!Lan || state() !== 1) return;
+      if (!Lan || !atMenus()) return;
       if (saver) endSaver();
       endSplit();
       lanStatus('Connecting...');
       linking.then(function () {
+        leaveBackdrop();
         config(settingLines());
-        call('aa_web_shell_play', ['number', 'string'], [2, Lan.HOST]);
+        // the host's arena is one of the presets: this phone writes them all
+        if (Arenas) Arenas.PRESETS.forEach(function (a) { arenaReady(arenaBuild(a.id)); });
+        play('real', 2, Lan.HOST);
         joinStarted = Date.now();
         $('h5joining').textContent = 'Joining ' + (Lan.code() || 'the game') + '...';
         lanStatus('');
@@ -657,14 +833,40 @@ var AAShellUI = (function () {
     // opens the menu (Esc, or Start on a pad) and picks Leave; then the settings
     // go back. Other keys are kept from the game, so nothing makes player 1 join.
     var startSaver = function () {
-      if (state() !== 1 || saver) return;
+      if (!atMenus() || saver) return;
+      leaveBackdrop();
       endSplit();
       saver = true;
       config(SCREENSAVER);
-      call('aa_web_shell_play', ['number', 'string'], [1, '']);
+      play('saver', 1);
       status('');
       show('none');
       root.classList.add('h5-saver');
+    };
+
+    // THE TITLE SCREEN'S BACKGROUND (BACKDROP above). It starts by itself at the
+    // menus (Settings > Title screen) and ends when anything else starts: the next
+    // start leaves it (aa_web_shell_play) after its lines are undone here, so the
+    // lines a caller queues after a start still come last.
+    var backdrop = false, backdropTurn = 0;
+    var backdropWanted = function () { return params.get('titlebg') !== '0' && get('titlebg', 'live') === 'live'; };
+    var backdropArena = function () {
+      var a = arenaBuild(Math.random() < 0.5 ? 'random' : ARENA_IDS[1 + Math.floor(Math.random() * (ARENA_IDS.length - 1))]);
+      return a ? arenaLines(a, Math.random() < 0.5 ? 'medium' : 'large') : [];
+    };
+    var startBackdrop = function () {
+      backdrop = true;
+      backdropTurn = Date.now();
+      config(BACKDROP);
+      config(backdropArena());
+      play('bg', 1);
+    };
+    var leaveBackdrop = function (andLeave) {
+      if (!backdrop) return;
+      backdrop = false;
+      config(settingLines());
+      config(BACKDROP_UNDO);
+      if (andLeave && state() >= 2) call('aa_web_shell_leave', [], []);
     };
     var endSaver = function () {
       if (!saver) return;
@@ -688,20 +890,54 @@ var AAShellUI = (function () {
     });
 
     root.addEventListener('change', function (e) {
+      // Settings > Touch applies at once: saved, then the page is told (shell.html,
+      // "SETTINGS > TOUCH, LIVE").
+      if (e.target && e.target.dataset && e.target.dataset.touch) {
+        put(e.target.dataset.touch, e.target.value);
+        try { window.dispatchEvent(new Event('aa-touchprefs')); } catch (err) { /* very old browser */ }
+      }
       if (e.target && (e.target.id === 'h5sp-n' || e.target.id === 'h5sp-mode')) splitShowRows();
+      if (e.target && e.target.id === 'h5arena-map') arenaShow();
+      if (e.target && e.target.id === 'h5host-access') $('h5host-passrow').hidden = e.target.value !== 'password';
+      if (e.target && /^h5room-(mode|arena|size|bots|time|score|access)$/.test(e.target.id)) sendRoomSettings();
+      if (e.target && (e.target.id === 'h5scores-period' || e.target.id === 'h5scores-mode')) loadScores();
     });
     root.addEventListener('click', function (e) {
       var b = e.target.closest('[data-act]');
       if (!b) return;
       var act = b.dataset.act;
-      if (act === 'deathmatch' || act === 'classic') playLocal(act);
+      if (act === 'deathmatch' || act === 'classic') showArena(act);
+      else if (act === 'online') showOnline();
+      else if (act === 'on-host') showHost();
+      else if (act === 'on-find') showFind();
+      else if (act === 'on-code') joinCode($('h5on-code').value);
+      else if (act === 'on-joincode') { onStatus('h5joincodestatus', ''); show('joincode'); }
+      else if (act === 'joincode-back') show('online');
+      else if (act === 'pass-join') { var pc = passFor; if (pc) enterRoom(pc, $('h5pass').value); }
+      else if (act === 'pass-back') show(passBack || 'online');
+      else if (act === 'on-scores') showScores();
+      else if (act === 'on-back') show('main');
+      else if (act === 'host-create') createRoom();
+      else if (act === 'host-back') show('online');
+      else if (act === 'find-refresh') refreshFind();
+      else if (act === 'find-code') joinCode($('h5find-code').value);
+      else if (act === 'find-join') joinCode(b.dataset.code, b.dataset.access);
+      else if (act === 'find-back') show('online');
+      else if (act === 'room-start') { if (on.room) on.room.send('start'); }
+      else if (act === 'room-ready') { if (on.room) { var meR = on.room.view.members.filter(function (m) { return m.id === on.room.you; })[0]; on.room.send('ready', { ready: !(meR && meR.ready) }); } }
+      else if (act === 'room-join') { if (on.room) on.room.send('joingame'); }
+      else if (act === 'room-leave') leaveRoom();
+      else if (act === 'room-copy') copyLink();
+      else if (act === 'scores-back') show('main');
+      else if (act === 'arena-start') startArena();
+      else if (act === 'arena-reroll') arenaShow(true);
+      else if (act === 'arena-back') { saveArena(); show('main'); }
       else if (act === 'vios') join(VIOS);
       else if (act === 'saver') startSaver();
-      else if (act === 'join') join($('h5host').value.trim());
       else if (act === 'settings') { fillSettings(); show('settings'); }
       else if (act === 'split') { fillSplit(); show('split'); }
       else if (act === 'local') showLocal();
-      else if (act === 'local-back') { saveLan(); show('main'); }
+      else if (act === 'local-back') { saveLan(); show('online'); }
       else if (act === 'lan-host') hostLan('wifi');
       else if (act === 'bt-host') hostLan('bt');
       else if (act === 'lan-join') joinLan(b.dataset.ip ? Lan.joinUdp(b.dataset.ip, b.dataset.port) : Lan.joinWifi(params.get('bridge'), b.dataset.code));
@@ -717,16 +953,430 @@ var AAShellUI = (function () {
       else if (act === 'bt-find') findBt();
       else if (act === 'bt-join') joinLan(Lan.btJoin(b.dataset.address));
       else if (act === 'split-start') startSplit();
-      else if (act === 'split-back') { readSplit(); show('main'); }
+      else if (act === 'split-back') { readSplit(); show('online'); }
       else if (act === 'save') saveSettings();
-      else if (act === 'back') show(lastState >= 2 ? 'pause' : 'main');
+      else if (act === 'back') show(inGame() ? 'pause' : 'main');
       else if (act === 'resume') show('none');
       else if (act === 'leave') { if (saver) endSaver(); else leave(); }
-      else if (act === 'cancel-join') { call('aa_web_shell_leave', [], []); if (Lan && Lan.active()) Lan.stop(); show('main'); }
-      else if (act === 'engine') { config(['WEB_SHELL 0']); show('engine'); }
+      else if (act === 'cancel-join') { call('aa_web_shell_leave', [], []); if (Lan && Lan.active()) Lan.stop(); pendingKind = null; joinGaveUp = Date.now(); show('main'); }
+      else if (act === 'engine') { leaveBackdrop(true); config(['WEB_SHELL 0']); show('engine'); }
     });
-    $('h5engine').addEventListener('click', function () { config(['WEB_SHELL 1']); show(lastState >= 2 ? 'none' : 'main'); });
-    $('h5host').value = get('lastHost', '');
+    $('h5engine').addEventListener('click', function () { config(['WEB_SHELL 1']); show(inGame() ? 'none' : 'main'); });
+
+
+    // ---- ONLINE: rooms on the game server (web/page/online.js, server/) ----------------------
+    // As ShareDoom's: HOST A GAME makes a room, FIND GAME lists them (one cycle icon per place,
+    // in the rider's colour), a room is players, chat and the game, and the host's own game hosts
+    // the match while the room relays the datagrams (web/page/lan.js, the 'room' link).
+    var Online = typeof AAOnline !== 'undefined' ? AAOnline : null;
+    var on = { room: null, inGame: false, rosterTimer: null, scored: false, token: null, lines: [] };
+    var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+    // (what the server sends goes into the page's HTML as text, numbers or "#rrggbb" only, even
+    // though the server cleans it: a fault there must not become markup or style here)
+    var num = function (v) { var n = Math.round(Number(v) * 100) / 100; return isFinite(n) ? n : 0; };
+    var hexOr = function (c, dflt) { return /^#[0-9a-f]{6}$/i.test(c || '') ? c : dflt; };
+    var hexColor = function (rgb) { return '#' + rgb.map(function (v) { return ('0' + Math.round(v * 17).toString(16)).slice(-2); }).join(''); };
+    var myColor = function () { return hexColor((COLORS[+get('color', 0)] || COLORS[0])[1]); };
+    var myName = function () { return cleanName(get('name', '')) || 'Player'; };
+    // a light cycle seen from the side, in the rider's colour (an open place: an outline)
+    var cycleIcon = function (color, cls) {
+      var c = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '';
+      var fill = c || 'none', stroke = c || '#4d6273';
+      return '<svg class="h5-cyc' + (cls ? ' ' + cls : '') + '" viewBox="0 0 52 28" aria-hidden="true">' +
+        '<path d="M6 17 C9 9 18 7 27 8 L40 9 C46 10 49 13 49 17 L43 19 L13 19 Z" fill="' + fill + '" stroke="' + stroke + '" stroke-width="1.6" stroke-linejoin="round"/>' +
+        '<circle cx="12" cy="20" r="6" fill="#06101a" stroke="' + stroke + '" stroke-width="2"/>' +
+        '<circle cx="42" cy="20" r="6" fill="#06101a" stroke="' + stroke + '" stroke-width="2"/></svg>';
+    };
+    var slotIcons = function (slots) {
+      var out = [], list = slots || [];
+      list.slice(0, 16).forEach(function (s) {
+        if (s.k === 'e') out.push(cycleIcon('', 'h5-empty'));
+        else out.push(cycleIcon(s.t || s.c || (s.k === 'b' ? '#9aa7b3' : '#888888'), (s.k === 'b' ? 'h5-bot' : '') + (s.a === 0 ? ' h5-dead' : '')));
+      });
+      if (list.length > 16) out.push('<span class="h5-count">+' + (list.length - 16) + '</span>');
+      return out.join('');
+    };
+    var MODE_NAMES = { deathmatch: 'Deathmatch', rounds: 'Rounds' };
+    var sizeLabel = function (s) { return Arenas ? Arenas.SIZE_NAMES[s] || s : s; };
+    var onStatus = function (id, text, warn) { var s = $(id); if (!s) return; s.textContent = text || ''; s.classList.toggle('h5-warn', !!warn); };
+
+    // -- the menu, hosting, finding
+    var showOnline = function () {
+      if (!Online) return;
+      onStatus('h5onstatus', '');
+      show('online');
+    };
+    var showHost = function () {
+      $('h5host-name').value = get('roomName', '') || (myName() + "'s game");
+      $('h5host-access').value = get('roomAccess', 'public');
+      $('h5host-passrow').hidden = $('h5host-access').value !== 'password';
+      $('h5host-start').value = get('roomStart', 'ready');
+      onStatus('h5hoststatus', '');
+      show('host');
+    };
+    var roomGameDefaults = function () {
+      var g;
+      try { g = JSON.parse(get('roomGame', '{}')) || {}; } catch (e) { g = {}; }
+      return { mode: g.mode || 'deathmatch', arena: g.arena || 'grid', size: g.size || 'medium',
+               time: g.time !== undefined ? g.time : 5, score: g.score !== undefined ? g.score : 25 };
+    };
+    var createRoom = function () {
+      var access = $('h5host-access').value, pass = $('h5host-pass').value;
+      if (access === 'password' && !pass) { onStatus('h5hoststatus', 'Choose a password.', true); return; }
+      put('roomName', $('h5host-name').value);
+      put('roomAccess', access);
+      onStatus('h5hoststatus', 'Making the room...');
+      put('roomStart', $('h5host-start').value);
+      Online.create({ name: $('h5host-name').value, access: access, password: pass, game: roomGameDefaults(), botQuota: +get('roomBots', 2),
+                      readyUp: $('h5host-start').value !== 'host' })
+        .then(function (code) { enterRoom(code, pass); })
+        .catch(function (e) { onStatus('h5hoststatus', e.message === 'too many rooms' ? 'Too many rooms made from here. Try again in a few minutes.' : e.message, true); });
+    };
+    var showFind = function () {
+      show('find');
+      refreshFind();
+    };
+    var refreshFind = function () {
+      onStatus('h5find-status', 'Looking for rooms...');
+      Online.list($('h5find-q').value.trim()).then(function (rooms) {
+        if (screen !== 'find') return;
+        var box = $('h5find-list');
+        box.innerHTML = '';
+        onStatus('h5find-status', rooms.length ? '' : ($('h5find-q').value.trim() ? 'No rooms match.' : 'No public rooms right now. Host one!'));
+        rooms.forEach(function (r) {
+          var g = r.game || {};
+          var card = document.createElement('button');
+          card.className = 'h5-card' + (r.players >= r.maxPlayers ? ' h5-full' : '');
+          card.dataset.act = 'find-join';
+          card.dataset.code = r.code;
+          card.dataset.access = r.access;
+          var tags = [];
+          if (r.inGame) tags.push('<span class="h5-tag h5-warm">IN GAME</span>');
+          if (r.bots) tags.push('<span class="h5-tag">' + num(r.bots) + ' BOT' + (r.bots === 1 ? '' : 'S') + '</span>');
+          if (r.access === 'password') tags.push('<span class="h5-tag">PASSWORD</span>');
+          card.innerHTML = '<span class="h5-l1">' + esc(r.name) + '</span>' +
+            '<span class="h5-l2">' + esc((MODE_NAMES[g.mode] || 'Deathmatch') + ' \u00b7 ' + (g.arenaName || 'Open grid') + ' (' + sizeLabel(g.size || 'medium') + ')') + '</span>' +
+            '<span class="h5-l3">Host ' + esc(r.hostName) + (g.time ? ' \u00b7 ' + num(g.time) + ' min' : '') + (g.score ? ' \u00b7 ' + num(g.score) + (g.mode === 'rounds' ? ' points' : ' kills') : '') + '</span>' +
+            '<span class="h5-side"><span class="h5-cycles">' + slotIcons(r.slots) + '</span>' +
+            '<span class="h5-count">' + num(r.players) + '/' + num(r.maxPlayers) + ' \u00b7 ' + num(r.ping) + ' ms' + (r.country ? ' \u00b7 ' + esc(r.country) : '') + '</span>' +
+            '<span class="h5-tags">' + tags.join('') + '</span></span>';
+          box.appendChild(card);
+        });
+      }).catch(function (e) { if (screen === 'find') onStatus('h5find-status', e.message, true); });
+    };
+    var joinCode = function (raw, access) {
+      var code = Online.cleanCode(raw);
+      if (!code) {
+        onStatus(screen === 'find' ? 'h5find-status' : screen === 'joincode' ? 'h5joincodestatus' : 'h5onstatus', 'Room codes are 6 letters and digits.', true);
+        return;
+      }
+      if (access === 'password') { askPassword(code, ''); return; }
+      enterRoom(code, '');
+    };
+    // a room with a password: its own screen, as ShareDoom's (passBack: where BACK goes)
+    var passFor = null, passBack = null;
+    var askPassword = function (code, why) {
+      passFor = code;
+      passBack = screen === 'find' ? 'find' : screen === 'joincode' ? 'joincode' : 'online';
+      $('h5pass-room').textContent = 'Room ' + code;
+      $('h5pass').value = '';
+      onStatus('h5passstatus', why || '', !!why);
+      show('password');
+    };
+
+    // -- a room
+    var chatLine = function (html) {
+      var box = $('h5room-chat');
+      var p = document.createElement('div');
+      p.innerHTML = html;
+      box.appendChild(p);
+      while (box.children.length > 120) box.removeChild(box.firstChild);
+      box.scrollTop = box.scrollHeight;
+    };
+    var fillRoomChoices = function () {
+      var a = $('h5room-arena');
+      if (a.options.length) return;
+      ARENA_IDS.forEach(function (id) { a.add(new Option(id === 'random' ? 'Random preset' : arenaName(id), id)); });
+      ARENA_SIZES.forEach(function (s) { $('h5room-size').add(new Option(sizeLabel(s), s)); });
+      [0, 1, 2, 3, 4, 6, 8].forEach(function (n) { $('h5room-bots').add(new Option(String(n), n)); });
+      [3, 5, 10, 20, 30, 0].forEach(function (n) { $('h5room-time').add(new Option(n ? n + ' min' : 'None', n)); });
+      [5, 10, 25, 50, 100, 0].forEach(function (n) { $('h5room-score').add(new Option(n ? String(n) : 'None', n)); });
+    };
+    var meIn = function (room) { return room && room.view ? (room.view.members || []).filter(function (m) { return m.id === room.you; })[0] : null; };
+    var enterRoom = function (code, password) {
+      if (on.room) on.room.close();
+      fillRoomChoices();
+      $('h5room-chat').innerHTML = '';
+      $('h5room-slots').innerHTML = '';
+      $('h5room-name').textContent = 'JOINING...';
+      $('h5room-code').textContent = code;
+      onStatus('h5roomstatus', '');
+      show('room');
+      var room = Online.connect(code, { name: myName(), color: myColor(), password: password });
+      on.room = room;
+      room.on('welcome', function () { drawRoom(); chatLine('<span class="h5-note">You are in room ' + esc(code) + '.</span>'); })
+        .on('room', function () { drawRoom(); followRoom(); })
+        .on('chat', function (m) { chatLine('<b>' + esc(m.name) + ':</b> ' + esc(m.text)); })
+        .on('notice', function (m) { chatLine('<span class="h5-note">' + esc(m.text) + '</span>'); })
+        .on('host', function (m) { if (m.member === room.you) chatLine('<span class="h5-note">You are the host now.</span>'); })
+        .on('start', function (m) { startRoomGame(m); })
+        .on('packet', function (peer, bytes) { if (Lan) Lan.roomPacket(peer, bytes); })
+        .on('results', function (m) { roomResults(m); })
+        .on('error', function (m) {
+          var words = { password: 'Wrong password.', full: 'That room is full.', rate: 'Too many wrong passwords. Wait a minute.', 'not ready': 'Not everyone is ready yet.' };
+          onStatus('h5roomstatus', words[m.reason] || ('The room said: ' + m.reason), true);
+        })
+        .on('closed', function (num) {
+          if (on.room !== room) return;
+          on.room = null;
+          stopRoster();
+          if (on.inGame) { on.inGame = false; call('aa_web_shell_leave', [], []); }
+          if (num === 4001) { show('online'); askPassword(code, password ? 'Wrong password.' : ''); return; }
+          var why = { 4002: 'That room is full.', 4003: 'You were asked to leave that room.', 4007: 'Too many wrong passwords. Wait a minute.', 4008: 'The room is busy. Try again.' }[num];
+          if (screen === 'room' || screen === 'none' || screen === 'connecting') { show('online'); onStatus('h5onstatus', why || 'You left the room.', !!why); }
+        });
+    };
+    var drawRoom = function () {
+      var room = on.room;
+      if (!room || !room.view) return;
+      var v = room.view, host = room.host(), me = meIn(room);
+      $('h5room-name').textContent = v.name;
+      $('h5room-code').textContent = v.code;
+      var byName = {};
+      (v.members || []).forEach(function (m) { byName[m.name] = m; });
+      $('h5room-slots').innerHTML = (v.slots || []).map(function (s) {
+        var col = hexOr(s.t || s.c, s.k === 'b' ? '#9aa7b3' : '#4d6273');
+        var m = s.k === 'h' ? byName[s.n] : null;
+        var tags = [];
+        if (m && m.host) tags.push('<span class="h5-tag h5-warm">HOST</span>');
+        if (m && !m.host && !v.inGame) tags.push('<span class="h5-tag">' + (m.ready ? 'READY' : 'NOT READY') + '</span>');
+        if (m && m.id === room.you) tags.push('<span class="h5-tag">YOU</span>');
+        if (m && m.rtt) tags.push('<span class="h5-tag">' + num(m.rtt) + ' ms</span>');
+        if (s.k === 'b') tags.push('<span class="h5-tag">BOT</span>');
+        var open = s.k === 'e';
+        return '<div class="h5-slot' + (open ? ' h5-open' : '') + '" style="--pc:' + (open ? '#2b3a46' : col) + ';--pd:' + (open ? 'transparent' : col + '30') + '">' +
+          cycleIcon(open ? '' : col, (s.k === 'b' ? 'h5-bot' : '') + (s.a === 0 ? ' h5-dead' : '')) +
+          '<span class="h5-sname">' + (open ? 'Open' : esc(s.n)) + '</span>' + tags.join('') + '</div>';
+      }).join('');
+      var g = v.game || {};
+      $('h5room-mode').value = g.mode || 'deathmatch';
+      $('h5room-arena').value = g.arena || 'grid';
+      $('h5room-size').value = g.size || 'medium';
+      $('h5room-bots').value = String(v.botQuota);
+      $('h5room-time').value = String(g.time);
+      $('h5room-score').value = String(g.score);
+      $('h5room-access').value = v.access;
+      $('h5room-scorelabel').firstChild.nodeValue = g.mode === 'rounds' ? 'Points to win ' : 'Kills to win ';
+      var aid = g.arena || 'grid';
+      if (drawRoom.arena !== aid + '|' + (g.size || '')) {
+        drawRoom.arena = aid + '|' + (g.size || '');
+        var pa = aid !== 'random' && Arenas ? arenaBuild(aid) : null;
+        $('h5room-preview').innerHTML = pa ? Arenas.preview(pa) : '';
+        $('h5room-preview').style.display = pa ? '' : 'none';
+        $('h5room-arenanote').textContent = (aid === 'random' ? 'A preset picked when the game starts' : arenaName(aid)) + ' \u00b7 ' + sizeLabel(g.size || 'medium');
+      }
+      ['mode', 'arena', 'size', 'bots', 'time', 'score', 'access'].forEach(function (k) { $('h5room-' + k).disabled = !host || v.inGame; });
+      root.querySelector('[data-act="room-start"]').hidden = !host || v.inGame;
+      var rb = root.querySelector('[data-act="room-ready"]');
+      rb.hidden = host || v.inGame;
+      rb.textContent = me && me.ready ? 'NOT READY' : 'READY';
+      root.querySelector('[data-act="room-join"]').hidden = !(v.inGame && me && !me.playing && !host);
+    };
+    var sendRoomSettings = function () {
+      var room = on.room;
+      if (!room || !room.host() || !room.view) return;
+      var game = { mode: $('h5room-mode').value, arena: $('h5room-arena').value, size: $('h5room-size').value,
+                   time: +$('h5room-time').value, score: +$('h5room-score').value };
+      put('roomGame', JSON.stringify(game));
+      put('roomBots', $('h5room-bots').value);
+      room.send('settings', { game: game, botQuota: +$('h5room-bots').value });
+      var acc = $('h5room-access').value;
+      if (acc !== room.view.access) {
+        if (acc === 'password') {
+          var pw = window.prompt('A password for the room') || '';
+          if (pw) room.send('access', { access: 'password', password: pw });
+          else $('h5room-access').value = room.view.access;
+        } else room.send('access', { access: acc });
+      }
+    };
+    var copyLink = function () {
+      if (!on.room) return;
+      var u = location.origin + location.pathname + '?room=' + on.room.code;
+      var done = function () { onStatus('h5roomstatus', 'Link copied: ' + u); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(u).then(done, function () { onStatus('h5roomstatus', u); });
+      else onStatus('h5roomstatus', u);
+    };
+    var leaveRoom = function () {
+      var room = on.room;
+      on.room = null;
+      stopRoster();
+      if (room) room.close();
+      if (on.inGame) { on.inGame = false; call('aa_web_shell_leave', [], []); }
+      show('online');
+    };
+    // the room's game ended for this page (the host ended it, or left): out of the game
+    var followRoom = function () {
+      var room = on.room;
+      if (!room || !room.view || !on.inGame) return;
+      var me = meIn(room);
+      if (!room.view.inGame || (me && !me.playing && !room.host())) {
+        on.inGame = false;
+        stopRoster();
+        if (state() >= 2) call('aa_web_shell_leave', [], []);
+      }
+    };
+
+    // -- a room's game
+    var startRoomGame = function (m) {
+      var room = on.room;
+      if (!room || !Lan) return;
+      if (!atMenus() && !on.inGame) { onStatus('h5roomstatus', 'Leave the game you are in first.', true); return; }
+      if (saver) endSaver();
+      leaveBackdrop();
+      endSplit();
+      var g = m.game || {}, host = room.host();
+      on.inGame = true;
+      on.scored = false;
+      on.token = null;
+      on.lines = [];
+      on.started = Date.now();
+      on.mode = g.mode === 'rounds' ? 'rounds' : 'deathmatch';
+      on.arena = g.arena || 'grid';
+      ladder.tally = Online.tally();
+      ladder.me = null;
+      config(settingLines());
+      config(['PLAYER_1 ' + myName()]);   // (the name the room knows, so results find this player)
+      // every page has the presets' files: the host's choice is one of them
+      if (Arenas) Arenas.PRESETS.forEach(function (a) { arenaReady(arenaBuild(a.id)); });
+      if (host) {
+        var id = g.arena === 'random' || !g.arena ? ARENA_IDS[1 + Math.floor(Math.random() * (ARENA_IDS.length - 1))] : g.arena;
+        on.arena = id;
+        Lan.hostRoom(function (peer, bytes) { room.packet(peer, bytes); });
+        config(lanMatchLines(g.mode, 0, room.view && room.view.name));
+        config(['NUM_AIS ' + Math.max(0, Math.min(8, +m.botQuota || 0)), 'LIMIT_TIME ' + (g.time || 100000), 'LIMIT_SCORE ' + (g.score || 100000)]);
+        var a = arenaBuild(id);
+        if (a) config(arenaLines(a, g.size || 'medium', true));
+        play('real', 3);
+        startRoster();
+        console.log('[ONLINE] hosting room ' + room.code + ': ' + g.mode + ' on ' + id + ', ' + (m.botQuota || 0) + ' bots');
+      } else {
+        Lan.joinRoom(function (peer, bytes) { room.packet(peer, bytes); });
+        // (the host's game needs a moment to be listening)
+        setTimeout(function () {
+          if (on.inGame && on.room === room) { play('real', 2, Lan.HOST); console.log('[ONLINE] joining room ' + room.code); }
+        }, m.dropin ? 200 : 1500);
+      }
+      Online.scoreStart(on.mode).then(function (t) { on.token = t; }, function () { on.token = null; });
+      // the room's first match: the coin tune (Film look), once the game is drawing
+      if (!room.coinPlayed) {
+        room.coinPlayed = true;
+        setTimeout(function () { if (on.inGame && state() >= 2) call('aa_web_cue', ['number'], [2]); }, host ? 1500 : 3500);
+      }
+      status('');
+      showStart();
+    };
+    var roster = function () {
+      try { return JSON.parse(Module.ccall('aa_web_lobby_players', 'string', [], []) || '[]'); } catch (e) { return []; }
+    };
+    var startRoster = function () {
+      stopRoster();
+      on.rosterTimer = setInterval(function () {
+        if (!on.room || !on.inGame || state() < 2) return;
+        on.room.send('roster', { players: roster().map(function (p) { return { n: p.n, c: p.c, t: p.t, tn: p.tn, ai: p.ai, a: p.a, s: p.s }; }) });
+      }, 2000);
+    };
+    var stopRoster = function () { clearInterval(on.rosterTimer); on.rosterTimer = null; };
+
+    // -- results and the score board
+    // Every game reads the ladder log (CONSOLE_LADDER_LOG, settingLines): the page whose game
+    // hosts the match sees every kill. Offline it records its own player; in a room the host
+    // counts everyone and sends the results, and each page records its own player.
+    var ladder = { tally: null, me: null };
+    var scoreLocal = null;     // an offline match: {mode, arena, bots, token, started}
+    var origLog = console.log;
+    console.log = function (s) {
+      if (typeof s === 'string' && s.lastIndexOf('[L] ', 0) === 0 && ladder.tally) {
+        if (!ladder.me) { var mine = roster().filter(function (p) { return p.me; })[0]; if (mine) ladder.me = mine.l; }
+        ladder.tally.line(s, ladder.me);
+        if (on.inGame) { on.lines.push(s); if (on.lines.length > 5000) on.lines.shift(); }
+        if (/^\[L\] MATCH_WINNER /.test(s)) setTimeout(matchOver, 0);
+      }
+      return origLog.apply(console, arguments);
+    };
+    var startScoring = function (mode, arena, bots) {
+      ladder.tally = Online ? Online.tally() : null;
+      ladder.me = null;
+      scoreLocal = Online ? { mode: mode === 'classic' ? 'rounds' : 'deathmatch', arena: arena, bots: bots, token: null, started: Date.now() } : null;
+      if (scoreLocal) {
+        var mine = scoreLocal;
+        Online.scoreStart(mine.mode).then(function (t) { mine.token = t; }, function () {});
+      }
+    };
+    // everyone's kills and deaths from the host's lines, by ladder name
+    var countAll = function (lines) {
+      var c = {};
+      var who = function (n) { return (c[n] = c[n] || { kills: 0, deaths: 0 }); };
+      lines.forEach(function (s) {
+        var m = /^\[L\] (\S+) (.*)$/.exec(s);
+        if (!m) return;
+        var a = m[2].split(' ');
+        if (m[1] === 'DEATH_FRAG') { who(a[1]).kills++; who(a[0]).deaths++; }
+        else if (m[1] === 'DEATH_SUICIDE' || m[1] === 'DEATH_TEAMKILL') who(a[0]).deaths++;
+      });
+      return c;
+    };
+    var matchOver = function () {
+      var t = ladder.tally, secs;
+      if (!t) return;
+      if (on.room && on.inGame && on.room.host()) {
+        // the room's results: every human, by the names the room knows
+        var counts = countAll(on.lines), rows = [];
+        roster().filter(function (p) { return !p.ai; }).forEach(function (p) {
+          var k = counts[p.l] || { kills: 0, deaths: 0 };
+          rows.push({ name: p.n, kills: k.kills, deaths: k.deaths, win: (t.winners || []).indexOf(p.l) >= 0 });
+        });
+        on.room.send('results', { rows: rows, secs: Math.round((Date.now() - on.started) / 1000) });
+      } else if (scoreLocal && !on.inGame && ladder.me) {
+        var r = scoreLocal;
+        scoreLocal = null;
+        secs = Math.round((Date.now() - r.started) / 1000);
+        submitScore(r.token, r.mode, r.arena, t.kills, t.deaths, (t.winners || []).indexOf(ladder.me) >= 0, secs, false, r.bots);
+      }
+    };
+    var roomResults = function (m) {
+      if (on.scored) return;
+      var mine = (m.rows || []).filter(function (r) { return r.name === myName(); })[0];
+      if (!mine) return;
+      on.scored = true;
+      chatLine('<span class="h5-note">' + (mine.win ? 'You won' : 'Match over') + ': ' + num(mine.kills) + ' kills, ' + num(mine.deaths) + ' deaths.</span>');
+      var bots = on.room && on.room.view ? on.room.view.botQuota : 0;
+      submitScore(on.token, m.mode || on.mode, on.arena, mine.kills, mine.deaths, mine.win, Math.round((Date.now() - on.started) / 1000), true, bots);
+    };
+    var submitScore = function (token, mode, arena, kills, deaths, win, secs, online, bots) {
+      if (!Online || !token || !cleanName(get('name', '')) || secs < 10) return;
+      Online.scoreSubmit({ token: token, name: myName(), mode: mode, arena: ARENA_IDS.indexOf(arena) >= 0 ? arena : 'grid',
+                           kills: kills, deaths: deaths, win: !!win, secs: secs, online: !!online, bots: Math.min(16, +bots || 0) })
+        .then(function () { console.log('[SCORES] recorded: ' + (win ? 'win' : 'loss') + ', ' + kills + '/' + deaths); },
+              function (e) { console.log('[SCORES] not recorded: ' + e.message); });
+    };
+    var showScores = function () {
+      $('h5scores-period').value = get('scoresPeriod', 'week');
+      show('scores');
+      loadScores();
+    };
+    var loadScores = function () {
+      put('scoresPeriod', $('h5scores-period').value);
+      onStatus('h5scores-status', 'Loading...');
+      Online.scores($('h5scores-period').value, $('h5scores-mode').value).then(function (j) {
+        var rows = j.rows || [];
+        onStatus('h5scores-status', rows.length ? '' : 'No matches yet. Set a name in Settings and finish a match.');
+        $('h5scores-rows').innerHTML = rows.map(function (r, i) {
+          return '<tr><td>' + (i + 1) + '</td><td>' + esc(r.name) + '</td><td>' + num(r.wins) + '</td><td>' + num(r.losses) + '</td><td>' + num(r.kills) + '</td><td>' + num(r.deaths) + '</td><td>' + num(r.kdr).toFixed(2) + '</td></tr>';
+        }).join('');
+      }).catch(function (e) { onStatus('h5scores-status', e.message, true); });
+    };
+    // ?room=CODE: straight into that room once the game is ready
+    var linkRoom = Online && Online.cleanCode(params.get('room'));
 
     // ---- the keyboard ------------------------------------------------------------
     var focusables = function () {
@@ -737,7 +1387,7 @@ var AAShellUI = (function () {
       if (screen === 'engine') return;                  // the game's own menus have the keys
       if (screen === 'none') {                           // in a game: only Escape is ours
         var menuOpen = Module['_aa_web_shell_menu_open'];
-        var free = lastState >= 2 && !(menuOpen && menuOpen());
+        var free = inGame() && !(menuOpen && menuOpen());
         if (e.key === 'Escape' && free) {
           if (e.type === 'keydown') show('pause');
           e.stopImmediatePropagation(); e.preventDefault();
@@ -759,12 +1409,25 @@ var AAShellUI = (function () {
       var t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'SELECT');
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (screen === 'settings') show(lastState >= 2 ? 'pause' : 'main');
-        else if (screen === 'split') { readSplit(); show('main'); }
-        else if (screen === 'local') { saveLan(); show('main'); }
+        if (screen === 'settings') show(inGame() ? 'pause' : 'main');
+        else if (screen === 'split') { readSplit(); show('online'); }
+        else if (screen === 'local') { saveLan(); show('online'); }
+        else if (screen === 'arena') { saveArena(); show('main'); }
+        else if (screen === 'online') show('main');
+        else if (screen === 'host' || screen === 'find' || screen === 'joincode') show('online');
+        else if (screen === 'password') show(passBack || 'online');
+        else if (screen === 'scores') show('main');
         else if (screen === 'pause') show('none');
         return;
       }
+      if (e.key === 'Enter' && t && t.id === 'h5room-say') {
+        var said = t.value.trim();
+        if (said && on.room) on.room.send('chat', { text: said });
+        t.value = '';
+        e.preventDefault();
+        return;
+      }
+      if (e.key === 'Enter' && t && t.id === 'h5find-q') { refreshFind(); e.preventDefault(); return; }
       if (typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || (t.tagName === 'SELECT' && /Arrow/.test(e.key)))) return;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         var f = focusables(), i = f.indexOf(document.activeElement);
@@ -783,27 +1446,67 @@ var AAShellUI = (function () {
       if (s >= 1 && !applied) { applied = true; config(settingLines()); }
       root.classList.toggle('h5-ready', s >= 1);
       root.classList.toggle('h5-public-relay', onPublicRelay());
+      var g = games();
+      if (g !== lastGames) {                               // a start happened: the kind asked for
+        if (lastGames >= 0 || pendingKind) running = pendingKind || 'real';
+        lastGames = g;
+        pendingKind = null;
+        freshStart = true;
+        if (starting) { starting = false; if (screen === 'connecting') show('none'); }
+      }
+      if (s >= 2 && freshStart && s === lastState) freshStart = false;
       if (s !== lastState) {
-        if (s >= 2 && (screen === 'connecting' || screen === 'main')) show('none');   // the game took over
-        if (s === 1 && lastState >= 2 && saver) {          // a screensaver match ran out: another
-          lastState = s;
-          config(SCREENSAVER);
-          call('aa_web_shell_play', ['number', 'string'], [1, '']);
-          return;
-        }
-        if (s === 1 && lastState >= 2) { endSplit(); if (Lan && Lan.active()) Lan.stop(); }
-        if (s === 1 && lastState >= 2 && screen !== 'engine') { show('main'); status(''); }  // the game ended
+        var was = lastState;
         lastState = s;
+        if (s >= 2) freshStart = false;
+        if (s >= 2 && running !== 'bg' && (screen === 'connecting' || screen === 'main')) show('none');   // the game took over
+        if (s === 1 && was >= 2 && !pendingKind && !freshStart) {          // a game ended (not one left for the next start)
+          var kind = running;
+          running = null;
+          if (kind === 'saver' && saver) { config(SCREENSAVER); play('saver', 1); return; }   // ran out: another
+          if (kind === 'bg') { if (backdrop) play('bg', 1); return; }
+          endSplit();
+          if (Lan && Lan.active()) Lan.stop();
+          scoreLocal = null;
+          ladder.tally = null;
+          if (on.room) {                                   // a room's game: back to the room
+            var wasIn = on.inGame;
+            on.inGame = false;
+            stopRoster();
+            if (wasIn && on.room.host()) on.room.send('ended');
+            else if (wasIn && on.room.view && on.room.view.inGame) on.room.send('leavegame');
+            show('room');
+            drawRoom();
+            return;
+          }
+          if (screen !== 'engine') { show('main'); status(''); }
+        }
+      }
+      if (linkRoom && applied && s >= 1) { var lr = linkRoom; linkRoom = null; showOnline(); enterRoom(lr, ''); }
+      // the title screen's match: at the menus, nothing else started or starting
+      if (backdropWanted() && !backdrop && !saver && s === 1 && !pendingKind && applied && BACKDROP_SCREENS[screen] &&
+          Date.now() - joinGaveUp > 4000 &&
+          !(Lan && Lan.active())) startBackdrop();
+      if (backdrop && running === 'bg' && !pendingKind && Date.now() - backdropTurn > BACKDROP_TURN) {
+        backdropTurn = Date.now();
+        config(backdropArena());                          // from the next round
       }
       var idle = IDLE[get('idle', 'off')] || 0;
-      if (idle && !saver && s === 1 && screen === 'main' && Date.now() - idleSince > idle * 60000) startSaver();
+      if (idle && !saver && atMenus() && screen === 'main' && Date.now() - idleSince > idle * 60000) startSaver();
       if (Lan && Lan.mode() === 'host' && Lan.kind() !== 'bt' && s >= 2 && Date.now() - (lanCountAt || 0) > 3000) {
         lanCountAt = Date.now();
         var pc = Module['_aa_web_player_count'];
         if (pc) Lan.players(pc());
       }
       if (screen === 'connecting' && s === 1 && Date.now() - joinStarted > 25000) {
+        // give up as CANCEL does: the engine drops the attempt. Only switching
+        // the menu left it connecting, and the backdrop then started on top of
+        // it as a plain skirmish (seen after tabbing back to a hung join).
+        call('aa_web_shell_leave', [], []);
+        joinGaveUp = Date.now();
         if (Lan && Lan.active()) Lan.stop();
+        running = null;
+        pendingKind = null;
         status("Couldn't join.", true);
         show('main');
       }
@@ -835,19 +1538,24 @@ var AAShellUI = (function () {
           if (screen === 'engine') return 'off';
           if (screen === 'none') {
             var mo = Module['_aa_web_shell_menu_open'];
-            return lastState >= 2 && !(mo && mo()) ? 'game' : 'off';
+            return inGame() && !(mo && mo()) ? 'game' : 'off';
           }
           return 'menu';
         },
         menu: function (ev) {
-          if (screen === 'none') { if (ev === 'start' && lastState >= 2) show('pause'); return; }
+          if (screen === 'none') { if (ev === 'start' && inGame()) show('pause'); return; }
           if (ev === 'up' || ev === 'down') moveFocus(ev === 'down' ? 1 : -1);
           else if (ev === 'left' || ev === 'right') stepSelect(ev === 'right' ? 1 : -1);
           else if (ev === 'accept') { var el = document.activeElement; if (el && el.click && el.tagName !== 'SELECT') el.click(); }
           else if (ev === 'back' || ev === 'start') {
-            if (screen === 'settings') show(lastState >= 2 ? 'pause' : 'main');
-            else if (screen === 'split') { readSplit(); show('main'); }
-            else if (screen === 'local') { saveLan(); show('main'); }
+            if (screen === 'settings') show(inGame() ? 'pause' : 'main');
+            else if (screen === 'split') { readSplit(); show('online'); }
+            else if (screen === 'local') { saveLan(); show('online'); }
+            else if (screen === 'arena') { saveArena(); show('main'); }
+            else if (screen === 'online') show('main');
+            else if (screen === 'host' || screen === 'find' || screen === 'joincode') show('online');
+        else if (screen === 'password') show(passBack || 'online');
+        else if (screen === 'scores') show('main');
             else if (screen === 'pause') show('none');
           }
         },
@@ -858,13 +1566,17 @@ var AAShellUI = (function () {
     }
 
     show('main');
-    return { show: show, state: state, screensaver: function (on) { if (on) startSaver(); else endSaver(); },
-             saverOn: function () { return saver; } };
+    // state(): 1 while the title screen's match runs, as at the menus
+    var shellState = function () { var s = state(); return s >= 2 && (running === 'bg' || (pendingKind === 'bg' && !saver)) ? 1 : s; };
+    return { show: show, state: shellState, screensaver: function (on) { if (on) startSaver(); else endSaver(); },
+             saverOn: function () { return saver; },
+             // (for the gates: the online room this page is in, and its game)
+             online: function () { return { room: on.room, inGame: on.inGame }; } };
   };
 
   return { enabled: enabled, create: create, cleanName: cleanName, validHost: validHost,
            PRESETS: PRESETS, HUD: HUD, WASD: WASD, keyLines: keyLines, SCREENSAVER: SCREENSAVER,
            splitConfig: splitConfig, splitProblems: splitProblems, splitLines: splitLines,
            splitMatchLines: splitMatchLines, splitPadMap: splitPadMap, COLORS: COLORS,
-           lanMatchLines: lanMatchLines };
+           lanMatchLines: lanMatchLines, BACKDROP: BACKDROP, matchConfig: matchConfig, matchLines: matchLines };
 })();

@@ -42,3 +42,22 @@ strings, so the film wording shows online too.
 The film look plays the arcade sound set (sound/ssio). The stock look plays the stock
 engine, turn and crash sounds with the stock mixing. src/tron/gCycle.cpp and
 gExplosion.cpp pick the set when each cycle is created.
+
+## Music cues (Film look)
+
+The Film look plays the arcade game's own cues, rendered from its sound program the same way as
+its effects. `web/tools/prepare-ssio-music.py` writes them to sound/ssio:
+
+| Cue | File | When |
+|---|---|---|
+| Charge-up | charge.wav (4 revs, 2 s) | Each round's start. It ends as the cycles move |
+| Victory | 25.wav | Your team is the last one alive for a second (rounds without respawn), or wins the match |
+| Failure | 27.wav | Your team has no cycle left (rounds without respawn) |
+| Game over | 38.wav | The match is lost |
+| Coin tune | 23.wav | A server's greeting (its message of the day), or an online room's first match |
+
+They play only for a page with a player of its own in the game. The title screen's bot match,
+the screensaver and spectators stay quiet. Match results (victory or game over at the end) are
+known offline and when hosting. On a dedicated server only the round cues play. Settings >
+Music cues turns them off (`FILM_MUSIC_CUES 0`). Code: src/tron/gGame.cpp, "THE FILM LOOK'S
+MUSIC CUES". Checked by web/tools/film-cues-gate.steps.

@@ -1,0 +1,13 @@
+{
+  "name": "armagetron-server",
+  "private": true,
+  "description": "The online game's master server, rooms that relay the game between browsers, and the score board (a Cloudflare Worker).",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "node test/run.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}

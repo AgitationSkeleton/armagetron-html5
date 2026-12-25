@@ -134,8 +134,9 @@ var AATouchInput = (function () {
   // it), and the rest split into left and right halves. A finger's key follows
   // where it IS, so sliding across the middle rocks from one turn to the
   // other without lifting.
+  // brakeTop null: no brake bar (Settings > Touch > Brake button: off).
   var driveKeyAt = function (x, y, pad, brakeTop) {
-    if (y >= brakeTop - 6) return 'ArrowDown';
+    if (brakeTop !== null && brakeTop !== undefined && y >= brakeTop - 6) return 'ArrowDown';
     return x < pad.left + pad.width / 2 ? 'ArrowLeft' : 'ArrowRight';
   };
 
@@ -144,6 +145,31 @@ var AATouchInput = (function () {
   var lookBitAt = function (x, y, zone) {
     if (y >= zone.top + zone.height * 0.75) return 4;
     return x < zone.left + zone.width / 2 ? 1 : 2;
+  };
+
+  // THE SWIPE SCHEME (Settings > Touch > Steering: Swipe). A finger that
+  // moves SWIPE_PX sideways turns that way once; the point it turned at is the
+  // new start. Carried on the same way it turns again only after twice that
+  // (two turns are a U-turn, so an ordinary long flick must stay one turn); a
+  // stroke back the other way turns back after SWIPE_PX. A stroke down holds
+  // the brake (o.brake: the brake is on in Settings) until the finger lifts or
+  // strokes back up. s is the finger's own state, { x, y, brake, dir }, from
+  // where it landed; this moves it along.
+  // Returns { turn: 'ArrowLeft' | 'ArrowRight' | null, brake }.
+  var SWIPE_PX = 36;
+  var swipeMove = function (s, x, y, o) {
+    var dx = x - s.x, dy = y - s.y, turn = null;
+    var dir = dx < 0 ? 'ArrowLeft' : 'ArrowRight';
+    var need = dir === s.dir ? 2 * SWIPE_PX : SWIPE_PX;
+    if (Math.abs(dx) >= need && Math.abs(dx) > Math.abs(dy)) {
+      turn = dir;
+      s.dir = dir; s.x = x; s.y = y;
+    } else if (o && o.brake && !s.brake && dy >= SWIPE_PX && dy > Math.abs(dx)) {
+      s.brake = true; s.x = x; s.y = y;
+    } else if (s.brake && -dy >= SWIPE_PX && -dy > Math.abs(dx)) {
+      s.brake = false; s.x = x; s.y = y;
+    }
+    return { turn: turn, brake: !!s.brake };
   };
 
   // A tap has to mean a tap: Enter commits whatever menu row is selected, so a
@@ -161,5 +187,5 @@ var AATouchInput = (function () {
 
   return { create: create, padSendsEnter: padSendsEnter, tapMeans: tapMeans,
            enterOpensChat: enterOpensChat, driveKeyAt: driveKeyAt, lookBitAt: lookBitAt, notATap: notATap,
-           TAP_SLOP_PX: TAP_SLOP_PX, TAP_MS: TAP_MS };
+           swipeMove: swipeMove, SWIPE_PX: SWIPE_PX, TAP_SLOP_PX: TAP_SLOP_PX, TAP_MS: TAP_MS };
 })();

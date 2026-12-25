@@ -3540,6 +3540,10 @@ static tSettingItem<REAL> sg_respawnTimeConf( "RESPAWN_TIME", sg_respawnTime );
 static bool sg_respawnMatch = false;
 static tSettingItem<bool> sg_respawnMatchConf( "RESPAWN_MATCH", sg_respawnMatch );
 
+#if defined(AA_WEB_CLIENT) && !defined(DEDICATED)
+static void sg_FilmCuesFrame( REAL gtime );         // the Film look's music cues (before GameLoop)
+static void sg_FilmCuesMatchEnd( eTeam * winner );
+#endif
 static bool sg_RespawnMatch()
 {
     return sg_respawnMatch && sg_respawnTime >= 0 && sg_currentSettings->gameType == gFREESTYLE;
@@ -4080,6 +4084,9 @@ void gGame::Analysis(REAL time){
                         sg_matchWinnerWriter << ePlayerNetID::FilterName( eTeam::teams[0]->Name() );
                         eTeam::WritePlayers( sg_matchWinnerWriter, eTeam::teams[0] );
                         sg_matchWinnerWriter.write();
+#if defined(AA_WEB_CLIENT) && !defined(DEDICATED)
+                        sg_FilmCuesMatchEnd( eTeam::teams[0] );
+#endif
 
                         message.SetTemplateParameter(1, name);
                         message << "$gamestate_champ_console";
@@ -4279,6 +4286,9 @@ bool gGame::GameLoop(bool input){
         if (sn_GetNetState()==nSTANDALONE && sg_IngameMenu)
             se_PauseGameTimer(true, eTIMER_PAUSE_MENU);
 
+#if defined(AA_WEB_CLIENT) && !defined(DEDICATED)
+        sg_FilmCuesFrame( gtime );
+#endif
         static int lastcountdown=0;
         int cd=int(floor(-time))+1;
         if (cd>=0 && cd<PREPARE_TIME && cd!=lastcountdown && se_mainGameTimer && se_mainGameTimer->IsSynced() ){
@@ -4523,6 +4533,146 @@ bool gGame::GridIsReady(int client){
 #include <fcntl.h>
 #include <stdio.h>
 #include <errno.h>
+
+#if defined(AA_WEB_CLIENT) && !defined(DEDICATED)
+// Armagetron_HTML5: THE FILM LOOK'S MUSIC CUES, rendered from the arcade game's sound program
+// (sound/ssio, web/tools/prepare-ssio-music.py; docs/html5/LOOK.md). Only with the Film look
+// (SOLID_RENDER 1) and FILM_MUSIC_CUES 1, and only for a page with a player of its own in the
+// game, not spectating: the title screen's bot match and the screensaver stay quiet.
+//   charge-up   the cycle revving, 2 s, ending as the cycles move (each round's start)
+//   victory     this page's team is the last one alive for a second (a round without respawn),
+//               or wins the match (offline, or hosting)
+//   failure     this page's team has no cycle left (a round without respawn)
+//   game over   the match is lost (offline, or hosting)
+//   coin tune   a server's greeting (its message of the day), or a room's first match
+//               (web/page/shell-ui.js, aa_web_cue)
+// One cue at a time: a new one stops the one playing.
+#include <emscripten.h>
+extern bool se_solidRender;
+static bool sg_filmCues = true;
+static tSettingItem< bool > sg_filmCuesConf( "FILM_MUSIC_CUES", sg_filmCues );
+static eWavData sg_cueWav[ 5 ] = { eWavData( "sound/ssio/25.wav" ), eWavData( "sound/ssio/27.wav" ),
+                                   eWavData( "sound/ssio/23.wav" ), eWavData( "sound/ssio/38.wav" ),
+                                   eWavData( "sound/ssio/charge.wav" ) };
+enum gFilmCue { gCUE_VICTORY, gCUE_FAILURE, gCUE_COIN, gCUE_GAMEOVER, gCUE_CHARGE };
+static char const * const sg_cueNames[ 5 ] = { "victory", "failure", "coin", "gameover", "chargeup" };
+static eSoundPlayer * sg_cuePlayers[ 5 ];
+
+static void sg_FilmCue( int cue )
+{
+    if ( cue < 0 || cue > 4 )
+        return;
+    if ( !se_solidRender || !sg_filmCues )
+    {
+        emscripten_log( EM_LOG_CONSOLE, "[CUE] skip %s (not the Film look, or cues off)", sg_cueNames[ cue ] );
+        return;
+    }
+    if ( !sg_cuePlayers[ 0 ] )
+        for ( int i = 0; i < 5; ++i )
+        {
+            sg_cuePlayers[ i ] = tNEW( eSoundPlayer )( sg_cueWav[ i ] );
+            sg_cuePlayers[ i ]->End();          // (a new player plays at once)
+            sg_cuePlayers[ i ]->MakeGlobal();
+        }
+    for ( int i = 0; i < 5; ++i )
+        sg_cuePlayers[ i ]->End();
+    sg_cuePlayers[ cue ]->Reset();
+    emscripten_log( EM_LOG_CONSOLE, "[CUE] %s", sg_cueNames[ cue ] );
+}
+
+// the first player of this page in the game, not spectating (none: no cues)
+static ePlayerNetID * sg_CueContestant()
+{
+    for ( int i = 0; i < MAX_PLAYERS; ++i )
+    {
+        ePlayer * p = ePlayer::PlayerConfig( i );
+        if ( p && p->netPlayer && !p->netPlayer->IsSpectating() && p->netPlayer->CurrentTeam() )
+            return p->netPlayer;
+    }
+    return NULL;
+}
+
+static bool sg_RespawnMatch();
+static REAL sg_cueLastTime = 0;
+static bool sg_cueCharged = false, sg_cueDecided = false;
+static REAL sg_cueSoloSince = -1;
+
+// every frame of a game, after the clock
+static void sg_FilmCuesFrame( REAL gtime )
+{
+    if ( !se_mainGameTimer || !se_mainGameTimer->IsSynced() )
+        return;
+    if ( gtime < sg_cueLastTime - 1 )          // the clock went back: a new round
+    {
+        sg_cueCharged = sg_cueDecided = false;
+        sg_cueSoloSince = -1;
+    }
+    sg_cueLastTime = gtime;
+    ePlayerNetID * me = sg_CueContestant();
+    if ( !me )
+        return;
+    if ( !sg_cueCharged && gtime >= -2.0 && gtime < -1.7 )
+    {
+        sg_cueCharged = true;
+        sg_FilmCue( gCUE_CHARGE );
+    }
+    if ( gtime < .5 || sg_cueDecided || sg_RespawnMatch() || eTeam::teams.Len() < 2 )
+        return;
+    eTeam * mine = me->CurrentTeam();
+    int othersAlive = 0;
+    for ( int i = eTeam::teams.Len() - 1; i >= 0; --i )
+        if ( eTeam::teams( i ) != mine && eTeam::teams( i )->Alive() )
+            ++othersAlive;
+    if ( !mine->Alive() )
+    {
+        sg_cueDecided = true;
+        sg_FilmCue( gCUE_FAILURE );
+    }
+    else if ( othersAlive == 0 )
+    {
+        if ( sg_cueSoloSince < 0 )
+            sg_cueSoloSince = gtime;
+        else if ( gtime - sg_cueSoloSince >= 1 )
+        {
+            sg_cueDecided = true;
+            sg_FilmCue( gCUE_VICTORY );
+        }
+    }
+    else
+        sg_cueSoloSince = -1;
+}
+
+// the match is decided (offline, or this page hosts it)
+static void sg_FilmCuesMatchEnd( eTeam * winner )
+{
+    ePlayerNetID * me = sg_CueContestant();
+    if ( !me )
+        return;
+    bool won = me->CurrentTeam() == winner;
+    if ( won && sg_cueDecided && !sg_RespawnMatch() )
+        return;                                  // (the last round's victory is playing)
+    sg_cueDecided = true;
+    sg_FilmCue( won ? gCUE_VICTORY : gCUE_GAMEOVER );
+}
+
+// a server's greeting: the coin tune, once per connection (a minute apart at most)
+static void sg_FilmCuesGreeting()
+{
+    static double last = -1000;
+    double now = tSysTimeFloat();
+    if ( sn_GetNetState() != nCLIENT || now - last < 60 )
+        return;
+    last = now;
+    sg_FilmCue( gCUE_COIN );
+}
+
+// the page asks for a cue: 2 the coin tune (a room's first match)
+extern "C" EMSCRIPTEN_KEEPALIVE void aa_web_cue( int cue )
+{
+    if ( cue == gCUE_COIN )
+        sg_FilmCue( cue );
+}
+#endif
 
 bool GameLoop(bool input=true){
     /*
@@ -4827,8 +4977,14 @@ void sg_ClientFullscreenMessage( tOutput const & title, tOutput const & message,
 static tString sg_fullscreenMessageTitle;
 static tString sg_fullscreenMessageMessage;
 static REAL sg_fullscreenMessageTimeout = 0.0;
+#if defined(AA_WEB_CLIENT) && !defined(DEDICATED)
+static void sg_FilmCuesGreeting();
+#endif
 static void sg_TodoClientFullscreenMessage()
 {
+#if defined(AA_WEB_CLIENT) && !defined(DEDICATED)
+    sg_FilmCuesGreeting();
+#endif
     sg_ClientFullscreenMessage( sg_fullscreenMessageTitle, sg_fullscreenMessageMessage, sg_fullscreenMessageTimeout );
 }
 

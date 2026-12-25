@@ -81,7 +81,7 @@ if not defined CF (
 if not defined CF (
   echo Downloading cloudflared into this folder...
   if not exist "bin" mkdir "bin"
-  curl.exe -fL -o "bin\cloudflared.exe" "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+  curl.exe --proto =https --tlsv1.2 -fL -o "bin\cloudflared.exe" "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
   call :findcf
 )
 if not defined CF goto :nocf

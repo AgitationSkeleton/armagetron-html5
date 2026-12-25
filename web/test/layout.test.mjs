@@ -7,11 +7,42 @@ const L = loadPageModule('web/page/layout.js', 'AALayout', { URLSearchParams });
 const MAX = 3840 * 2160;
 
 test('decideTouch: the parameter wins, then the media query', () => {
-  assert.deepEqual({ ...L.decideTouch('?touch=1', false) }, { on: true, why: '?touch=1' });
-  assert.deepEqual({ ...L.decideTouch('?touch=0', true) }, { on: false, why: '?touch=0' });
-  assert.deepEqual({ ...L.decideTouch('', true) }, { on: true, why: 'media query -> true' });
-  assert.deepEqual({ ...L.decideTouch('?touch=2', false) }, { on: false, why: 'media query -> false' });
+  assert.deepEqual({ ...L.decideTouch('?touch=1', false) }, { on: true, why: '?touch=1', device: true });
+  assert.deepEqual({ ...L.decideTouch('?touch=0', true) }, { on: false, why: '?touch=0', device: false });
+  assert.deepEqual({ ...L.decideTouch('', true) }, { on: true, why: 'media query -> true', device: true });
+  assert.deepEqual({ ...L.decideTouch('?touch=2', false) }, { on: false, why: 'media query -> false', device: false });
   assert.equal(L.decideTouch('', new Error('x')).on, false);
+});
+
+test('decideTouch: a phone or tablet the media query misses, and never a laptop', () => {
+  const android = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36';
+  const ipad = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18 Safari/605.1.15';
+  const windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36';
+  assert.equal(L.decideTouch('', false, { ua: android }).why, 'mobile browser');
+  assert.equal(L.decideTouch('', false, { ua: ipad, maxTouchPoints: 5 }).why, 'iPad');
+  assert.equal(L.decideTouch('', false, { ua: ipad, maxTouchPoints: 0 }).on, false, 'a Mac');
+  assert.equal(L.decideTouch('', false, { app: true }).why, 'android app');
+  assert.equal(L.decideTouch('', false, { ua: windows, anyCoarse: true, anyFine: false }).on, true, 'touch only');
+  assert.equal(L.decideTouch('', false, { ua: windows, anyCoarse: true, anyFine: true, maxTouchPoints: 10 }).on, false,
+               'a touchscreen laptop with a trackpad');
+});
+
+test('decideTouch: Settings > Touch controls, after the parameter', () => {
+  const phone = L.decideTouch('', true, { pref: 'off' });
+  assert.equal(phone.on, false);
+  assert.equal(phone.device, true, 'still built, so the setting can turn it back on live');
+  const desk = L.decideTouch('', false, { pref: 'on' });
+  assert.equal(desk.on, true);
+  assert.equal(desk.device, false);
+  assert.equal(L.decideTouch('?touch=0', true, { pref: 'on' }).on, false);
+  assert.equal(L.decideTouch('', true, { pref: 'auto' }).on, true);
+});
+
+test('pictureBox: the Game Boy picture keeps the shape the game started with', () => {
+  assert.deepEqual({ ...L.pictureBox(412, 915, 1) }, { w: 412, h: 412 }, 'started upright: the square');
+  assert.deepEqual({ ...L.pictureBox(390, 844, 844 / 390) }, { w: 390, h: 180 }, 'started sideways: wide, full width');
+  assert.deepEqual({ ...L.pictureBox(800, 1000, 1) }, { w: 600, h: 600 }, 'at most 60 % of the height');
+  assert.deepEqual({ ...L.pictureBox(844, 390, 1) }, { w: 234, h: 234 }, 'portrait forced on a phone held sideways');
 });
 
 test('the Game Boy: a phone in portrait, or ?layout=; never a desktop', () => {

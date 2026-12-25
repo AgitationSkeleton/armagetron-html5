@@ -1,0 +1,35 @@
+// The online game's server (a Cloudflare Worker): the master server (the Lobby Durable Object,
+// one for everyone), the rooms (a Room Durable Object each, relaying the game's datagrams between
+// the players' browsers; the host's own game is the server) and the score board (Scores).
+// See README.md.
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "armagetron-server",
+	"main": "src/index.js",
+	"compatibility_date": "2026-09-01",
+	"observability": {
+		"enabled": true
+	},
+	"durable_objects": {
+		"bindings": [
+			{ "name": "LOBBY", "class_name": "Lobby" },
+			{ "name": "ROOM", "class_name": "Room" },
+			{ "name": "SCORES", "class_name": "Scores" }
+		]
+	},
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["Lobby", "Room", "Scores"] }
+	],
+	"vars": {
+		// Pages that may use the server: the site, the desktop app (app://game), the Android
+		// app (https://localhost), and local tests (a trailing :* allows any port).
+		"ALLOWED_ORIGINS": "https://tron.viosarcade.xyz,app://game,https://localhost,http://localhost:*,http://127.0.0.1:*"
+	},
+	// Secrets (`npx wrangler secret put NAME`), never in this repository: DISCORD_WEBHOOK (the
+	// owner's log), NAME_RULES (names refused on public lists) and SCORES_ADMIN (the score
+	// board's admin routes). Without them: no log, every name passes, no admin.
+	"routes": [
+		{ "pattern": "tronserver.viosarcade.xyz", "custom_domain": true }
+	],
+	"workers_dev": true
+}

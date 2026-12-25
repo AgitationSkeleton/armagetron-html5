@@ -1,0 +1,60 @@
+# Settings > Touch, applied live (web/page/touch-prefs.js, shell.html "SETTINGS > TOUCH, LIVE").
+#   node web/tools/drive-browser.mjs --mobile 844,390,3 --out <dir> \
+#        --url 'http://localhost:8000/armagetronad.html?titlebg=0' --script-file web/tools/touch-settings-gate.steps
+# Starts sideways, plays a deathmatch and goes through the steering schemes (halves, buttons
+# with a large size and 40 % opacity, swipe with two synthetic strokes, pad, pad with no
+# brake), turns touch off and on, then turns the phone upright (the Game Boy, a wide picture
+# above the pad) and swipes on the driving pad. Read the [TOUCH] lines and the shots.
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+wait:5000
+eval:window.__set=function(id,v){var s=document.getElementById(id);s.value=v;s.dispatchEvent(new Event('change',{bubbles:true}));return id+'='+v};window.__swipe=function(sel,dx,dy){var z=document.querySelector(sel),r=z.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;z.dispatchEvent(new PointerEvent('pointerdown',{pointerId:9,clientX:x,clientY:y,bubbles:true,pointerType:'touch'}));for(var i=1;i<=10;i++)z.dispatchEvent(new PointerEvent('pointermove',{pointerId:9,clientX:x+dx*i/10,clientY:y+dy*i/10,bubbles:true,pointerType:'touch'}));z.dispatchEvent(new PointerEvent('pointerup',{pointerId:9,clientX:x+dx,clientY:y+dy,bubbles:true,pointerType:'touch'}));return 'swiped'};JSON.stringify({gb:window.AA_GAMEBOY,cv:[document.getElementById('canvas').width,document.getElementById('canvas').height]})
+shot:l00-menu
+eval:document.querySelector('#h5shell button[data-act=settings]').click();'settings'
+wait:1000
+shot:l01-settings
+eval:document.querySelector('#h5shell .h5-group').scrollIntoView();'scrolled'
+wait:500
+shot:l02-settings-touch
+eval:document.querySelector('#h5shell [data-act=back]').click();'back'
+wait:800
+eval:document.querySelector('#h5shell button[data-act=deathmatch]').click();'dm'
+wait:1000
+eval:document.querySelector('#h5shell button[data-act=arena-start]').click();'start'
+until:1:30000:STEERING
+wait:2500
+until:2:30000:STEERING
+wait:300
+shot:l03-halves
+eval:__set('h5tscheme','buttons')+' '+__set('h5tsize','large')+' '+__set('h5topacity','40')
+until:3:30000:STEERING
+wait:300
+shot:l04-buttons-large-40
+eval:__set('h5tscheme','swipe')+' '+__set('h5tsize','medium')+' '+__set('h5topacity','100')
+until:4:30000:STEERING
+wait:300
+eval:__swipe('#swipezone',-80,0)
+eval:__swipe('#swipezone',0,80)
+shot:l05-swipe
+eval:__set('h5tscheme','pad')
+until:5:30000:STEERING
+wait:300
+shot:l06-pad
+eval:__set('h5tbrake','off')
+wait:300
+shot:l07-pad-nobrake
+eval:__set('h5tbrake','on')+__set('h5tscheme','halves')+__set('h5touch','off')
+wait:800
+eval:JSON.stringify({hidden:document.getElementById('touch').hidden,gb:window.AA_GAMEBOY})
+shot:l08-touch-off
+eval:__set('h5touch','auto')
+metrics:390:844:3
+until:6:30000:STEERING
+wait:300
+shot:l09-portrait-from-landscape
+eval:__set('h5tscheme','swipe')
+until:7:30000:STEERING
+wait:300
+eval:__swipe('#dp-swipe',90,0)
+shot:l10-portrait-swipe
+eval:__set('h5tscheme','halves')

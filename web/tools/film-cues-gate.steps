@@ -1,0 +1,13 @@
+# Armagetron_HTML5: the Film look's music cues (src/tron/gGame.cpp, "THE FILM LOOK'S MUSIC CUES").
+# Pass: the title screen's bot match prints no [CUE] line; a Classic round against one bot
+# prints "[CUE] chargeup" before the cycles move, then victory or failure as the round ends.
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+wait:15000
+click:#h5shell button[data-act=classic]
+wait:600
+eval:(function(){var s=document.getElementById('h5arena-bots');s.value='1';s.dispatchEvent(new Event('change',{bubbles:true}));return s.value})()
+click:#h5shell button[data-act=arena-start]
+until:1:60000:[CUE] chargeup
+until:1:90000:[CUE] failure
+shot:01-after-cue

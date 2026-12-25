@@ -1,3 +1,6 @@
+# RETIRED IN PART: the layout button (#layoutbtn) is gone and the layout now follows the
+# phone as it turns (web/shell.html, "THE LAYOUT FOLLOWS THE PHONE"; web/tools/landscape-gate.steps),
+# so the LB1/LB1b/LB2/LB4 checks below fail by design. Kept as the M9 record.
 # M7 TASK 1: A PORTRAIT LOAD BOOTS. The same phone as web/tools/touch-gate.steps,
 # held the other way up, driven by REAL TOUCH under phone emulation.
 #
