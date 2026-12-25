@@ -4,6 +4,7 @@
   "version": "0.3.0",
   "description": "Armagetron_HTML5 for desktop: the web client in a window of its own, playing with no browser.",
   "author": "Vio",
+  "homepage": "https://tron.viosarcade.xyz",
   "license": "GPL-2.0-or-later",
   "private": true,
   "main": "main.js",
