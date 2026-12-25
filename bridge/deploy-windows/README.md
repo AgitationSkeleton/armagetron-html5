@@ -21,6 +21,9 @@ One script sets up `bridge/relay.mjs` behind a Cloudflare Tunnel and keeps it ru
    reboot.
 4. Run it again after updating the relay files. The pm2 processes restart; everything else is
    already done.
+5. To update later, run `UPDATE-RELAY.bat`: it puts in the files from an `update` folder next to
+   it if there is one, otherwise the latest relay from this repository on GitHub, keeps your
+   `relay-settings.bat`, and runs `SETUP.bat` to restart.
 
 Players then use `?bridge=wss://relay.example.com` on the page, or set it under Settings > Relay.
 
