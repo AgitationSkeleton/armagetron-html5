@@ -1,0 +1,2255 @@
+<!doctype html>
+<!--
+  Shell page for the wasm client (web/Makefile's --shell-file).
+
+  This file IS the whole page Emscripten emits as armagetronad.html -- it is
+  not a fragment dropped into some other template. The build tool does a
+  literal string substitution of the triple-brace SCRIPT placeholder near the
+  end of <body> with a <script> tag that loads the generated armagetronad.js
+  loader, which in turn fetches the .wasm and the preloaded .data archive.
+  That placeholder is mandatory -- em++ hard-fails the link step if it is
+  missing -- and because the substitution is a plain text replace of every
+  occurrence, do not paste its literal three-brace form anywhere in this file
+  except at that one spot (this comment deliberately does not spell it out,
+  having once been mangled by its own explanation).
+
+  Load order matters: the placeholder must come AFTER the <script> below that
+  defines `Module`, because armagetronad.js looks for a pre-existing global
+  `Module` object as it starts up and merges its own runtime hooks into it.
+  Defining Module later would just be ignored.
+
+  This must be served over HTTP, not opened as a file:// URL: the loader
+  fetches the .wasm and .data files with fetch()/XHR, which file:// pages
+  are not allowed to do in most browsers. The failure handling below exists
+  mainly to surface that specific mistake, since it is the single most
+  likely first thing anyone opening this page hits.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- PHASE 3. WITHOUT THIS LINE THE PAGE IS NOT A MOBILE PAGE AT ALL, and
+       nothing else in this file can compensate. A page with no viewport meta is
+       laid out by Android Chrome against a ~980 CSS-px virtual viewport and
+       then scaled down to fit the screen -- so window.innerWidth reports ~980,
+       the sizing block below computes a backing store for a window that does
+       not exist, and the whole page renders zoomed out. Every desktop browser
+       ignores this element entirely, so it cannot affect the shipped Demo.
+
+       user-scalable=no is deliberate and is not the usual accessibility
+       mistake: this page is a single fixed-aspect canvas that fills the
+       viewport with no text to enlarge and nothing to pan to, and the touch
+       overlay below turns taps into game input, so a pinch-zoom leaves the
+       player looking at a corner of a game they can no longer aim at. iOS
+       Safari ignores it anyway. -->
+  <!-- interactive-widget=resizes-visual: the phone keyboard (THE PHONE
+       KEYBOARD below) must shrink only the VISUAL viewport. With
+       resizes-content, the default on some browsers, it shrinks the layout
+       viewport, and this page is 100dvh, so the game would be squeezed while
+       the player types. -->
+  <meta name="viewport"
+        content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-visual">
+  <title>Armagetron Advanced</title>
+  <!-- Installable as an app that plays offline once launched online:
+       web/pwa/manifest.json, web/sw.js, web/page/offline.js. -->
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="favicon-512.png" type="image/png" sizes="512x512">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <!-- Installable from Safari (Share > Add to Home Screen) and Chromium (Install): -->
+  <meta name="theme-color" content="#111111">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Armagetron">
+  <meta name="apple-mobile-web-app-title" content="Armagetron">
+  <meta name="theme-color" content="#111111">
+  <style>
+    html, body { height:100%; }
+    /* The touch overlay's elements carry the `hidden` attribute when they are
+       off. The UA rule for [hidden] is display:none at the lowest specificity,
+       which every `display:` below would beat -- so it is restated here with
+       !important. Without it, `hidden` is decorative and a desktop visitor gets
+       the phone controls. */
+    [hidden] { display:none !important; }
+    /* Centred with flexbox, and the page never scrolls. The canvas is sized to
+       the viewport, so a stray scrollbar would shrink the viewport, which would
+       have made the very number the sizing block reads depend on the layout it
+       produces. */
+    body { margin:0; height:100%; overflow:hidden; background:#111; color:#eee;
+           display:flex; align-items:center; justify-content:center;
+           font:14px/1.4 system-ui, sans-serif;
+           /* PHONE FEEDBACK, THE SECOND DECLARATION. `height:100%` resolves
+              against the initial containing block, and on a phone browser that
+              box is not guaranteed to be the part of the screen you can see.
+              The canvas is CENTRED in this box, so a box taller than the
+              visible area pushes the picture down and takes the bottom of it
+              -- which is where this game draws the entire HUD: scores, speed,
+              rubber, brakes -- under the fold, with the `overflow:hidden` on
+              this same element making it unreachable.
+
+              100dvh is by definition the height that is visible right now, so
+              the centring happens inside what the player can actually see. It
+              is a SECOND declaration for the same reason the two widths on
+              #canvas are (a browser without dvh drops the whole declaration,
+              not just the unit), and it is inert on every desktop, where the
+              two numbers are equal.
+
+              NOT MEASURED ON A DEVICE, and must not be quoted as if it were:
+              Chrome's device emulation reports vh == dvh == svh == lvh ==
+              innerHeight in every configuration this repo can drive (the table
+              in docs/evidence/phone-feedback/README.md), so the situation this
+              defends against cannot be reproduced here. Correct by
+              construction, not by experiment. */
+           height:100dvh; }
+    /* THE GAME FILLS THE WINDOW. Before M5 this was `margin:0 auto` on a fixed
+       1024x768 canvas, which on any large display drew the game as a small
+       rectangle in a sea of black.
+
+       DISPLAY SIZE AND BACKING-STORE SIZE ARE INDEPENDENT AND ONLY ONE COSTS
+       FRAME RATE. This rule is pure CSS: it decides how many screen pixels the
+       finished frame is stretched over, which the compositor does for free. The
+       number of pixels the GAME renders is canvas.width/height, set from the
+       viewport by the script below, and that is the one that costs anything.
+       Capping the backing store would not and must not disable this rule.
+
+       AT LOAD THIS IS EXACTLY 1:1 AND SCALES NOTHING. The backing store is the
+       viewport, so min() picks 100vw and height comes out at 100vh. The formula
+       only starts doing work once the window is resized afterwards -- see the
+       resize paragraph in the sizing block below for why that is the intended
+       behaviour rather than a bug.
+
+       WHY min()/calc() AND NOT max-width/max-height, AND NOT object-fit. Three
+       obvious spellings are wrong, and this was measured in Chrome rather than
+       reasoned (docs/evidence/m5-startup/README.md has the table):
+
+         max-width:100%; max-height:100%   only ever SHRINKS. Enlarge the window
+                                           or press F11 and the game stays the
+                                           size it loaded at.
+         width:100%; height:auto; max-*    STRETCHES. CSS's replaced-element
+                                           constraint table does not adjust a
+                                           width that was specified, so a window
+                                           wider than the canvas produced a
+                                           2000x500 box at ratio 4.00.
+         width/height:100%; object-fit     looks right and breaks the mouse: the
+                                           element box becomes the whole window
+                                           while the image is inset, and
+                                           Browser.calculateMouseCoords scales a
+                                           pointer event by canvas.width divided
+                                           by getBoundingClientRect().width.
+
+       min(100vw, 100vh * aspect) with height:auto is a contain-fit that grows
+       AND shrinks AND keeps the element's border box exactly equal to the drawn
+       image, so the mouse mapping stays exact at every window size.
+
+       --aa-aspect is set on <html> by the script below. It lives there rather
+       than on the canvas because Browser.updateCanvasDimensions() calls
+       canvas.style.removeProperty('width'/'height') on every SDL_SetVideoMode,
+       and that cannot reach a custom property on another element. The 1.3333
+       fallback is the ratio of the 1024x768 attributes on the element itself,
+       i.e. what a browser that never ran the sizing block gets. */
+    #canvas { display:block; flex:0 0 auto; background:#000;
+              width: min(100vw, calc(100vh * var(--aa-aspect, 1.3333)));
+              /* PHASE 3: THE SECOND DECLARATION IS FOR PHONES AND IS INERT ON A
+                 DESKTOP, where dvh and vh are the same number. On a phone they
+                 are not: 100vh is the LARGE viewport (the one you get with the
+                 URL bar scrolled away) while the sizing block below reads
+                 window.innerHeight, which is the SMALL viewport (URL bar
+                 showing). Left as vh alone, the contain-fit above is solved
+                 against a taller box than exists and the canvas is cropped top
+                 and bottom by body's overflow:hidden.
+
+                 It is written as a SECOND width rather than as an edit to the
+                 first because a browser without dvh drops the whole
+                 declaration, not just the unit -- and dropping the only width
+                 would fall back to the canvas's width ATTRIBUTE, i.e. the
+                 backing store in CSS pixels, which is exactly the sea-of-black
+                 layout the rule above exists to remove. Two declarations
+                 degrade; one does not. */
+              width: min(100vw, calc(100dvh * var(--aa-aspect, 1.3333)));
+              height: auto; }
+    /* The canvas takes focus so it can receive keys, and the browser then draws
+       its focus ring around the entire play area. Removing a focus indicator is
+       normally an accessibility regression, and it is not one here: the canvas
+       is tabindex="-1", so it is NOT in the tab order -- it is focused
+       programmatically, and nothing else on the page is focusable during play.
+       The ring therefore conveys no navigational information; it just frames
+       the game. Do not "restore" this without also giving the page something
+       to tab between. */
+    #canvas:focus, #canvas:focus-visible { outline: none; }
+    /* THE GAME BOY LAYOUT. html.aa-gameboy is set by the script before the
+       canvas is sized (see the layout decision above sizeCanvas). The picture is
+       a square at the top: the contain-fit rule above already gives height:auto
+       from the backing store's aspect, which the sizing block made 1, so only the
+       width and the anchoring change. THE WIDTH IS THE NUMBER sizeCanvas
+       PUBLISHED (--aa-square, min(100vw, 60 % of the height) at the moment it
+       ran), NOT A LIVE PERCENTAGE OF THE SCREEN. M7 wrote min(100vw, 60dvh) here,
+       and a phone tilted to landscape mid-round shrank the picture to 247 px
+       while the pad fell off the bottom. M9's rule is that the layout is decided
+       when the game starts and stays: a tilted phone keeps its 412 px square (as
+       tall as the landscape viewport, the pad below it off-screen until the
+       phone is tilted back), and nothing on the page reshapes. The fallback is
+       only for a page whose script never ran. */
+    html.aa-gameboy body    { align-items:flex-start; }
+    html.aa-gameboy #canvas { width: var(--aa-square, min(100vw, 60vh)); }
+    #overlay { position:fixed; inset:0; z-index:20; display:grid; place-content:center;
+               gap:1rem; text-align:center; background:#111; }
+    #status.error { color:#f77; max-width:32rem; }
+    /* THE LOADING BAR (M9), IN THE PAD'S PALETTE. The touch buttons are cool-blue
+       plastic with a cyan rim light and cyan glyphs, Esc in the opponents'
+       magenta (see .pad-btn), and this is the same three colours: a dark trough
+       lit from inside, a cyan fill with the glow the pressed keys have, and the
+       magenta only for the state that has no number yet. appearance:none is
+       what makes ::-webkit-progress-value ours rather than the platform's; the
+       -moz rule is the same fill for Firefox, and a browser that honours
+       neither still shows the trough and the accent colour. */
+    #progress { -webkit-appearance:none; appearance:none;
+                width:min(62vw, 320px); height:12px; accent-color:#35d6ff;
+                border:1px solid rgba(53,214,255,.35); border-radius:6px;
+                background:linear-gradient(180deg, #15181f, #1c2029);
+                box-shadow:inset 0 2px 5px rgba(0,0,0,.6), 0 0 10px rgba(53,214,255,.12);
+                overflow:hidden; }
+    #progress::-webkit-progress-bar { background:transparent; }
+    #progress::-webkit-progress-value {
+                background:linear-gradient(180deg, #7ee6ff, #35d6ff 55%, #0f9fd0);
+                box-shadow:0 0 12px rgba(53,214,255,.75); border-radius:5px; }
+    #progress::-moz-progress-bar {
+                background:linear-gradient(180deg, #7ee6ff, #35d6ff 55%, #0f9fd0);
+                border-radius:5px; }
+    /* INDETERMINATE = the wasm is still arriving and no total is known yet. A
+       magenta scan across the trough says "working" without claiming a
+       fraction; the moment setStatus sees its first (loaded/total) the bar
+       takes a value and this rule stops matching. */
+    #progress:indeterminate {
+                background-image:linear-gradient(90deg, transparent 30%, rgba(255,63,164,.55) 50%, transparent 70%),
+                                 linear-gradient(180deg, #15181f, #1c2029);
+                background-size:220% 100%, 100% 100%;
+                animation:aa-scan 1.15s linear infinite; }
+    @keyframes aa-scan { from { background-position:130% 0, 0 0; }
+                         to   { background-position:-130% 0, 0 0; } }
+    @media (prefers-reduced-motion: reduce) {
+      #progress:indeterminate { animation:none;
+                background-image:linear-gradient(90deg, rgba(255,63,164,.35), rgba(255,63,164,.35)),
+                                 linear-gradient(180deg, #15181f, #1c2029); }
+    }
+    #status { margin:0; color:#8a8f9c; font:14px/1.4 system-ui, sans-serif; }
+    #overlay h1 { margin:0; font:600 clamp(1.3rem, 5vw, 1.9rem)/1.2 system-ui, sans-serif;
+                  color:#e8eaf0; letter-spacing:.01em; }
+
+    /* ---- PHASE 3: the touch overlay ------------------------------------
+       Every rule below is dead on a desktop: #touch is `hidden` in the markup
+       and only the touch-detection block in the script removes that attribute.
+       The z-order is the one thing worth stating up front, because three fixed
+       layers now share the page:
+
+           (25 was #reloadchip, the "you rotated" notice; M9 removed it -- the
+            layout is chosen at start and the switch is #layoutbtn inside #touch.)
+           20  #overlay     the loading indicator (removed when main() runs).
+           10  #touch       the controls themselves, above the canvas.
+
+       touch-action:none on the whole overlay is load-bearing, not tidiness. It
+       is what stops Android Chrome treating a steering tap as the start of a
+       pan or a double-tap-to-zoom, which otherwise swallows the second tap of
+       any quick left-right-left and inserts a ~300 ms delay before the first. */
+    #touch { position:fixed; inset:0; z-index:10; touch-action:none;
+             -webkit-user-select:none; user-select:none;
+             -webkit-tap-highlight-color:transparent; }
+
+    /* ---- PHONE FEEDBACK ROUND 2: FOUR BUTTONS BECOME ONE ----------------
+       The maintainer asked for it in one line: "instead of showing 4 buttons,
+       return can just be 'tap the screen'? esc can be top left?". So:
+
+           Enter   a tap anywhere -- but ONLY when the game is not asking for
+                   steering, because during a round the whole screen is already
+                   the two turn zones.
+           Escape  a button in the top-left corner, always.
+           Up/Down kept, because the menus are lists and a list needs them; now
+                   two buttons in the top strip instead of four, and gone
+                   entirely while a round is running.
+
+       WHICH OF THE TWO FULL-SCREEN LAYERS IS LIVE IS THE GAME'S ANSWER, NOT
+       THE PAGE'S. #touch carries .aa-driving exactly while
+       aa_web_input_context() (src/emscripten/eWebPage.cpp) reports a live
+       local cycle and no menu on screen. Everything below is that one class
+       switching two layers; there is no second source of truth.
+
+       IT ALSO CLOSES A DEFECT PHASE 3 SHIPPED. The turn zones used to be live
+       in menus too, and uMenu::HandleEvent routes SDLK_LEFT/SDLK_RIGHT to
+       items[selected]->LeftRight() -- so on the build the maintainer is
+       playing, a tap anywhere in a settings menu silently CHANGES the value of
+       whatever row is selected. Making the zones round-only removes that. */
+    #tapzone { position:absolute; inset:0; }
+    #touch:not(.aa-driving) .tz      { display:none; }
+    #touch.aa-driving      #tapzone  { display:none; }
+    #touch.aa-driving      #touchpad { display:none; }
+
+    /* THE TURN ZONES ARE HALF THE SCREEN EACH, and the size is the point. The
+       whole game is two actions, so the correct target size is "as large as it
+       can possibly be": a player steering at 30 units/s should never have to
+       look at, or aim for, a control. Discrete buttons would be smaller targets
+       bought with nothing. Held in landscape the two thumbs already rest on the
+       lower-left and lower-right, so each half is under a thumb without moving
+       the grip, and the mapping (left half turns left) needs no explaining. */
+    .tz { position:absolute; top:0; bottom:0; width:50%;
+          display:flex; align-items:center; }
+    #tz-left  { left:0;  justify-content:flex-start; padding-left:2.5vw; }
+    #tz-right { right:0; justify-content:flex-end;   padding-right:2.5vw; }
+    /* The zones are invisible except for one faint chevron each, because a
+       player who is given no hint at all taps nothing. It stays permanently
+       rather than fading on a timer: a timer is state, and the chevron at 0.16
+       is already below the threshold at which it competes with the game. */
+    /* Armagetron_HTML5: each half shows a real button under the thumb, in the
+       lower corner, and the whole half still steers. Brake sits above the right
+       turn, the first/third person switch above the left one. */
+    .tz { align-items:flex-end; padding-bottom:calc(4vmin + env(safe-area-inset-bottom, 0px)); }
+    #tz-left  { padding-left:calc(4vmin + env(safe-area-inset-left, 0px)); }
+    #tz-right { padding-right:calc(4vmin + env(safe-area-inset-right, 0px)); }
+    .tz::after, .tzb { display:flex; align-items:center; justify-content:center; box-sizing:border-box;
+      border-radius:50%; border:.5vmin solid rgba(143,220,255,.55); background:rgba(0,18,32,.32);
+      color:rgba(223,244,255,.8); font:700 4vmin Consolas, "Courier New", monospace; letter-spacing:.05em;
+      box-shadow:0 0 2vmin rgba(69,224,255,.25); }
+    .tz::after { width:24vmin; height:24vmin; font-size:9vmin; }
+    #tz-left::after  { content:'\25C0'; }
+    #tz-right::after { content:'\25B6'; }
+    .tz.aa-down::after, .tzb.aa-down { background:rgba(40,120,170,.55); border-color:#fff; color:#fff; }
+    .tzb { position:absolute; width:16vmin; height:16vmin; touch-action:none; user-select:none; }
+    #tz-brake { right:calc(8vmin + env(safe-area-inset-right, 0px)); bottom:calc(32vmin + env(safe-area-inset-bottom, 0px)); }
+    #tz-view  { left:calc(8vmin + env(safe-area-inset-left, 0px));  bottom:calc(32vmin + env(safe-area-inset-bottom, 0px)); font-size:3.2vmin; }
+    #touch:not(.aa-driving) .tzb { display:none; }
+    html.aa-gameboy .tzb { display:none !important; }
+
+    /* THE MENU PAD IS AT THE TOP CENTRE, and that is the deliberate part.
+       In landscape both thumbs live in the lower corners, so the top centre is
+       the one region a steering hand cannot reach by accident -- and it is the
+       one region of this game's screen that never holds anything the player has
+       to act on: the menus put their title there and the in-game HUD puts the
+       scores, speed and rubber gauges along the BOTTOM edge (see
+       docs/evidence/phase3-touch/synkey-05-boot2-round1-driving.png). It is
+       also symmetric, so it does not favour one hand. */
+    /* The strip has its own dark backdrop rather than four floating
+       translucent buttons, and that is legibility rather than decoration:
+       without it the buttons sit ON the menu title and neither is readable
+       (measured -- the first run of web/tools/touch-gate.steps put four ghost
+       rectangles across the words "Language Settings"). Occluding the title is
+       fine; smearing it is not. */
+    #touchpad { position:absolute; top:0; left:50%; transform:translateX(-50%);
+                display:flex; gap:.4rem; padding:.4rem;
+                background:rgba(0,0,0,.5); border-radius:0 0 .7rem .7rem; }
+    /* 3.4rem x 2.9rem is 54 x 46 CSS px, i.e. past the 44 px minimum touch
+       target on both axes. On a 412 px-tall landscape phone the strip is 11%
+       of the height, which is the price of the menus being usable at all. */
+    #touchpad button, #escbtn {
+      width:3.4rem; height:2.9rem; font:600 1.1rem/1 system-ui, sans-serif;
+      color:#eee; background:rgba(255,255,255,.13);
+      border:1px solid rgba(255,255,255,.32); border-radius:.5rem;
+      touch-action:none; -webkit-tap-highlight-color:transparent;
+    }
+    #touchpad button.aa-down, #escbtn.aa-down { background:rgba(255,255,255,.34); }
+
+    /* ESCAPE IN THE TOP-LEFT CORNER -- INSET FROM IT, WHICH IS THE WHOLE
+       CARE HERE. Android's back gesture is an edge swipe: a drag that STARTS
+       inside a system gesture strip running down the left and right edges,
+       typically 20-40 dp wide. A stationary tap does not trigger it, and this
+       button is inset far enough that even a sloppy one starts outside the
+       strip -- .6rem of margin puts its left edge at ~10 px and its centre,
+       which is where a thumb actually lands, at ~37 px. The notification shade
+       is the same shape of gesture from the top edge and the same .6rem
+       applies. env(safe-area-inset-*) moves it clear of a notch, which in
+       landscape is on one of the short edges and therefore exactly here.
+
+       NOT VERIFIED ON A DEVICE, and it cannot be: Chrome's device emulation
+       has no Android system gestures to collide with. What is stated above is
+       the geometry and Android's documented gesture insets, not a measurement.
+       If the corner turns out to fight the back gesture, the fix is to raise
+       this one number. */
+    #escbtn { position:absolute;
+              top:calc(.6rem + env(safe-area-inset-top, 0px));
+              left:calc(.6rem + env(safe-area-inset-left, 0px)); }
+
+    /* Armagetron_HTML5: KEEP THE MENU TITLE AND THE CONSOLE READABLE (landscape
+       only; the portrait pad is unchanged). The menu pad moves from the top centre,
+       where it covered the menu title, to a column at the middle of the right
+       edge: still out of the lower corners where the thumbs rest, and inset like
+       Esc so a tap starts outside Android's edge-gesture strip. In a round, Esc
+       moves to the top-right corner, off the console lines at the top left. */
+    html:not(.aa-gameboy) #touchpad {
+      top:50%; left:auto; right:calc(.6rem + env(safe-area-inset-right, 0px));
+      transform:translateY(-50%); flex-direction:column; border-radius:.7rem; }
+    html:not(.aa-gameboy) #touch.aa-driving #escbtn {
+      left:auto; right:calc(.6rem + env(safe-area-inset-right, 0px));
+      top:calc(3rem + env(safe-area-inset-top, 0px)); /* below the FPS readout */ }
+
+    /* THE PAD (M7, restyled M7.1). Hidden unless the html carries aa-gameboy;
+       then it owns everything below the square, whatever the menu/round state
+       -- the .aa-driving rules above hide the full-screen zones and the strip,
+       and the pad replaces them. --aa-square is written by sizeCanvas, so the
+       pad's top edge is the square's bottom edge to the pixel.
+
+       SIZED FROM THE VIEWPORT WIDTH, NOT FROM rem. The first cut sized the
+       cross at 3 x 4rem and Enter/Esc at 2 x 5rem: 368 px side by side plus
+       8vw of padding, which fits a 412 px phone and nothing narrower -- the
+       maintainer's phone cut Esc/Enter off at the right edge -- and Android's
+       text-size setting scales rem on top of that. `min(4rem, 15vw)` keeps the
+       412 px case where it was (61.8 px cells, 74 px buttons) and shrinks
+       below it: 360 px -> 54/65 px cells, 337 px of pad against 360; 320 px ->
+       48/58 px, 301 against 320. The 44 px floor on the buttons is the same
+       one this file argues for the menu pad; the gate measures the fit at
+       412, 360 and 320.
+
+       THE DOUBLE align-items IS AN OVERFLOW GUARD, not a typo. The room below
+       the square is viewport height - --aa-square - the bottom padding - the
+       safe-area inset, and the cross is the taller column: 3 cells + 2 gaps,
+       200 px at 412 wide. The square is capped at 60 % of the height, so a
+       tall-but-narrow-in-height viewport can leave less room than that. Plain
+       centring overflows a grid track in BOTH directions, so the missing
+       pixels would put the cross's top row over the picture. `safe center`
+       centres while there is room and falls back to start-alignment when there
+       is not, which pushes the overflow to the bottom edge where the picture
+       is not. The plain `center` stands first for browsers that do not
+       support the `safe` keyword; the second declaration wins wherever it is
+       understood. UNMEASURED: 412x915 (the phone the gates drive) leaves
+       503 px below the square against the ~230 the cross, the legend and the
+       padding need.
+
+       THE LOOK: raised keys in the arena's colours. Cool-blue plastic lit from
+       the top, 5 px of travel on press (transform, not a re-layout), the
+       glyphs in the grid's cyan and Esc in the opponents' magenta, and the
+       press brightens the glyph instead of the key -- the maintainer picked
+       this from three studies on 2026-09-06 and asked for the game's own
+       colours in it. No webfont: the HUD-like monospace is whatever the
+       platform has. */
+    #pad { display:none; }
+    html.aa-gameboy #pad {
+      --pad-cell: min(4rem, 15vw);
+      --pad-ab:   min(5rem, 18vw);
+      display:grid; position:absolute; left:0; right:0;
+      top:var(--aa-square, 100vw); bottom:0;
+      grid-template-columns: 1fr 1fr; grid-template-rows: 1fr auto;
+      justify-items:center; align-items:center; align-items:safe center;
+      padding: 0 4vw calc(.6rem + env(safe-area-inset-bottom, 0px));
+      background:#111; }
+    html.aa-gameboy .tz, html.aa-gameboy #touchpad, html.aa-gameboy #escbtn { display:none !important; }
+    html.aa-gameboy #tapzone { bottom:auto; height:var(--aa-square, 100vw); }
+    #pad-cross { display:grid; grid-template-columns:repeat(3, var(--pad-cell)); grid-template-rows:repeat(3, var(--pad-cell)); gap:4px; }
+    .pad-up    { grid-area:1 / 2; }
+    .pad-left  { grid-area:2 / 1; }
+    .pad-right { grid-area:2 / 3; }
+    .pad-down  { grid-area:3 / 2; }
+    #pad-ab { display:grid; grid-template-columns:repeat(2, var(--pad-ab)); grid-template-rows:repeat(2, var(--pad-ab)); gap:8px; }
+    .pad-b { grid-area:2 / 1; }
+    .pad-a { grid-area:1 / 2; }
+    /* THE LINE UNDER THE PAD. It used to be the key map ("◀ ▶ turn · ▼ brake ·
+       Enter · Esc menu"); the buttons carry their own names, and in menus the
+       cross only moves the highlight, so the menus show nothing here now.
+       While driving it says how to look around, the one thing the pad can't
+       show. It spans both columns at the bottom. */
+    #pad-legend { grid-column:1 / -1; align-self:end; padding-top:.4rem;
+                  color:#8a8f9c; font:400 min(.8rem, 3.4vw)/1.3 ui-monospace, Menlo, "Roboto Mono", monospace;
+                  letter-spacing:.02em; white-space:nowrap; -webkit-user-select:none; user-select:none; }
+    #pad-legend b { color:#cfd3dc; font-weight:400; }
+    /* Only while driving (CSS "THE DRIVING PAD"). */
+    #touch:not(.aa-driving) #pad-legend .lg-drive { display:none; }
+    /* THE LOOK ZONE covers the square, in the Game Boy layout, while driving.
+       Its bottom quarter looks back, the halves above it look left and right
+       (script: "LOOKING AROUND"). */
+    #lookzone { display:none; position:absolute; left:0; right:0; top:0;
+                height:var(--aa-square, 100vw); touch-action:none;
+                -webkit-tap-highlight-color:transparent; }
+    html.aa-gameboy #touch.aa-driving #lookzone { display:block; }
+    .pad-btn { min-width:44px; min-height:44px; width:100%; height:100%; padding:0;
+               font:700 min(1.1rem, 4.6vw)/1 ui-monospace, Menlo, "Roboto Mono", monospace; color:#35d6ff;
+               background:linear-gradient(180deg, #3f4654 0%, #2b3039 55%, #232730 100%);
+               border:0; border-radius:12px;
+               box-shadow:0 6px 0 #070a10, 0 9px 16px rgba(0,0,0,.65),
+                          inset 0 1px 0 rgba(53,214,255,.35), inset 0 -2px 0 rgba(0,0,0,.35);
+               text-shadow:0 0 6px rgba(53,214,255,.35);
+               touch-action:none; -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent;
+               -webkit-touch-callout:none;
+               transition:transform 60ms ease-out, box-shadow 60ms ease-out, text-shadow 60ms ease-out; }
+    .pad-a, .pad-b { border-radius:50%; }
+    .pad-b { color:#ff3fa4; text-shadow:0 0 6px rgba(255,63,164,.35);
+             box-shadow:0 6px 0 #070a10, 0 9px 16px rgba(0,0,0,.65),
+                        inset 0 1px 0 rgba(255,63,164,.35), inset 0 -2px 0 rgba(0,0,0,.35); }
+    .pad-btn.aa-down { transform:translateY(5px);
+                       background:linear-gradient(180deg, #262a33 0%, #1f232b 100%);
+                       box-shadow:0 1px 0 #070a10, 0 2px 4px rgba(0,0,0,.5), inset 0 2px 6px rgba(0,0,0,.55);
+                       text-shadow:0 0 14px rgba(53,214,255,.9); }
+    .pad-b.aa-down { text-shadow:0 0 14px rgba(255,63,164,.9); }
+    /* THE DRIVING PAD. While a cycle of ours is alive the cross and Enter/Esc
+       give way to two big halves (left thumb turns left, right thumb right),
+       a brake bar along the bottom, and a small Esc in the corner.
+       Only ◀ ▶ ▼ matter in a round, and a drifting thumb missed the small
+       cross. Menus get the Game Boy pad back. */
+    #drivepad { display:none; }
+    html.aa-gameboy #touch.aa-driving #pad-cross,
+    html.aa-gameboy #touch.aa-driving #pad-ab { display:none; }
+    html.aa-gameboy #touch.aa-driving #drivepad {
+      display:grid; grid-column:1 / -1; grid-row:1; align-self:stretch; justify-self:stretch;
+      position:relative; grid-template-columns:1fr 1fr; grid-template-rows:1fr minmax(56px, 24%);
+      gap:12px; padding:58px 0 8px; touch-action:none; }
+    #dp-left, #dp-right { display:grid; place-items:center; font-size:min(2.4rem, 10vw); }
+    #dp-brake { grid-column:1 / -1; display:grid; place-items:center; font-size:min(1rem, 4.2vw); }
+    /* grid-area:auto undoes .pad-b's grid-area: on an absolutely positioned grid
+       child a grid area becomes its containing block, which put Esc on the brake bar. */
+    #dp-esc { position:absolute; grid-area:auto; top:2px; right:0; width:48px; height:48px; min-width:0; min-height:0;
+              font-size:.8rem; border-radius:50%; }
+    @media (prefers-reduced-motion: reduce) { .pad-btn { transition:none; } }
+
+    /* THE LAYOUT SWITCH (M9). One button, inside #touch so a desktop never
+       sees it, shown only while the game is NOT driving (a menu is up, or no
+       cycle is alive) -- the same .aa-driving class that hides the tap layer
+       in rounds hides this in rounds. It reloads the page with ?layout=
+       portrait|landscape, the other of the two, which costs a second or two in
+       a menu and nothing else; the choice rides on the URL for this visit and
+       is remembered nowhere, so no stored answer fights a later one. 44 px
+       both ways, the same floor as every other control here; top-right,
+       where neither layout puts anything (the strip is top-centre, Esc
+       top-left, the pad below the square). */
+    /* The icon is a screen outline that stands in the orientation the tap GOES
+       TO: upright in the full layout (tap = go portrait), turned on its side
+       under html.aa-gameboy (tap = go landscape). One <rect>, rotated about its
+       own centre, plus a static curved arrow that says "this rotates". Inline
+       SVG rather than a glyph: the arrows on the pad are U+25C0 and friends,
+       but there is no dependable single character for "rotate the screen", and
+       an emoji would arrive in the platform's colours instead of the pad's
+       cyan. currentColor ties it to the button's own colour. */
+    #layoutbtn svg { flex:none; }
+    #layoutbtn .lb-screen { transform-box:fill-box; transform-origin:center;
+                            transition:transform 140ms ease-out; }
+    html.aa-gameboy #layoutbtn .lb-screen { transform:rotate(90deg); }
+    @media (prefers-reduced-motion: reduce) { #layoutbtn .lb-screen { transition:none; } }
+    #layoutbtn { display:none; position:absolute; align-items:center; gap:.4rem;
+                 top:calc(.6rem + env(safe-area-inset-top, 0px));
+                 right:calc(.6rem + env(safe-area-inset-right, 0px));
+                 min-height:44px; min-width:44px; padding:.35rem; justify-content:center;
+                 color:#cfd3dc; background:rgba(0,0,0,.55);
+                 border:1px solid rgba(255,255,255,.3); border-radius:.5rem;
+                 font:600 .8rem/1.2 ui-monospace, Menlo, "Roboto Mono", monospace;
+                 -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
+    /* IN THE GAME BOY IT SITS BELOW THE PICTURE, NOT ON IT. Top-right is free
+       in the full layout (the strip is top-centre, Esc top-left), but in the
+       Game Boy the top of the screen IS the picture, and the button covered the
+       menu's own title there -- measured in the first run's pb-02-pad.png. The
+       black pad area below the square has room to spare: at 412x915 the pad
+       needs about 230 px of the 503 below the square, and the cross is centred
+       in what is left. --aa-square is the square's CSS side, the same number
+       the pad's own top edge uses. */
+    /* TOP-LEFT IN PORTRAIT, opposite the driving pad's esc. During a round the
+       driving pad's top strip has esc at its right end and nothing at its
+       left. When the round ends the Game Boy pad and this button come back;
+       top-right, it sat where esc had been, and a thumb going for esc
+       reloaded the page into the other layout. */
+    html.aa-gameboy #layoutbtn { top:calc(var(--aa-square, 100vw) + .5rem);
+                                 right:auto; left:calc(.6rem + env(safe-area-inset-left, 0px)); }
+    #aa-ime { position:fixed; left:0; top:0; width:1px; height:1px; opacity:0;
+              font-size:16px; border:0; padding:0; z-index:-1; }
+    #touch:not(.aa-driving) #layoutbtn { display:inline-flex; }
+    /* Armagetron_HTML5: always landscape, so no layout switch unless a URL asked for a layout */
+    html:not(.aa-layout-url) #layoutbtn { display:none !important; }
+    /* held upright with no lock: ask to turn the phone (above everything) */
+    #aa-turn { display:none; }
+    html.aa-turn #aa-turn { display:flex; position:fixed; inset:0; z-index:100; background:#000;
+      color:#dff4ff; align-items:center; justify-content:center; flex-direction:column; gap:18px;
+      font:600 20px Consolas, "Lucida Console", monospace; letter-spacing:.08em; text-align:center; padding:24px; }
+    #aa-turn svg { width:72px; height:72px; }
+    /* ICON ONLY. The label span stays, because labelLayoutButton() keeps it
+       and the aria-label in step, but only the icon is shown; the aria-label
+       still names the layout the tap goes to. */
+    #layoutbtn-label { display:none; }
+    /* ---- THE UPDATE CHIP (web/page/offline.js) --------------------------
+       The installed app only, once a new deploy has downloaded in the
+       background; shown only while a menu is up and no cycle is alive. Fixed
+       and outside #touch, so a desktop install gets it too. Top-right, next
+       to the layout button (44 px + gaps), and level with it in the Game Boy
+       layout, where that button sits below the picture. z-index 30: above the
+       touch layer (10) and the overlay (20), under the ?diag readout (40). */
+    #updatechip { position:fixed; z-index:30;
+                  top:calc(.6rem + env(safe-area-inset-top, 0px));
+                  right:calc(.6rem + 44px + .5rem + env(safe-area-inset-right, 0px));
+                  min-height:44px; padding:.35rem .8rem;
+                  color:#04141a; background:#5ee7ff; border:0; border-radius:999px;
+                  font:600 .85rem/1.2 system-ui, sans-serif;
+                  -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
+    #updatechip[hidden] { display:none; }
+    #updatechip:disabled { opacity:.7; }
+    html.aa-gameboy #updatechip { top:calc(var(--aa-square, 100vw) + .5rem); }
+    /* ---- PHONE FEEDBACK: the diagnostic readout (?diag=1) ---------------
+       z-index 40 puts it above everything, the reload chip included, because
+       the numbers are most interesting exactly when something on the screen
+       looks wrong enough to ask about. pointer-events:none is load-bearing, not
+       tidiness: it sits over the left steering zone, and a panel that ate taps
+       would break the game it is there to measure. */
+    #diag { position:fixed; z-index:40; left:0; top:0; pointer-events:none;
+            padding:.35rem .5rem; background:rgba(0,0,0,.72);
+            color:#9f9; font:11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+            white-space:pre; border-radius:0 0 .4rem 0; }
+    #diag.bad { color:#f88; }
+
+    /* Armagetron_HTML5: OUR OWN MENUS (web/page/shell-ui.js). Above the touch
+       layer (10), below the loading overlay (20), so the download shows first.
+       Translucent: the live arena behind it is the background. */
+    #h5shell { position:fixed; inset:0; z-index:15; display:grid; place-items:center;
+      padding:max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+      background:radial-gradient(ellipse at center, rgba(0,10,20,.55) 0%, rgba(0,0,0,.82) 75%);
+      color:#dff4ff; font-family:Consolas, "Lucida Console", "Courier New", monospace;
+      transition:opacity .45s ease; overflow:auto; }
+    #h5shell.h5-hidden { opacity:0; pointer-events:none; }
+    /* portrait phones: the pad below the picture would show through */
+    html.aa-gameboy #h5shell { background:rgba(0,0,0,.94); }
+    #h5shell .h5-screen { display:none; width:min(760px, 100%); max-height:100%; overflow-y:auto;
+                          overscroll-behavior:contain; box-sizing:border-box; padding:8px 0; }
+    /* the keyboard line and split screen (keyboard and gamepads) mean nothing on a phone */
+    @media (pointer: coarse) { #h5shell .h5-keys, #h5shell .h5-desk { display:none; } }
+    /* split screen: the match in two columns, then one row per player */
+    #h5shell .h5-screen[data-name="split"] { width:min(860px, 100%); }
+    #h5shell .h5-sp-match { grid-template-columns:1fr 1fr; }
+    #h5shell .h5-sp-match label { margin:4px 0; max-width:none; }
+    #h5shell .h5-sp-match label[hidden] { display:none; }
+    #h5shell .h5-sp-row { display:grid; grid-template-columns:2.4em 2fr 1fr 1fr 1fr; gap:8px;
+                          align-items:center; margin:6px 0; }
+    #h5shell .h5-sp-row[hidden] { display:none; }
+    #h5shell .h5-sp-row b { color:#fff; }
+    #h5shell .h5-sp-head { margin-top:14px; color:#6f8fa8; font-size:13px; }
+    #h5shell .h5-sp-row input, #h5shell .h5-sp-row select { width:100%; box-sizing:border-box; }
+    /* local games: the lists of games to join; Bluetooth only in the Android app */
+    #h5shell .h5-screen[data-name="local"] { width:min(860px, 100%); }
+    #h5shell .h5-lan-list { display:flex; flex-direction:column; gap:6px; max-width:520px; margin:6px auto; }
+    #h5shell .h5-lan-list:empty { display:none; }
+    #h5shell .h5-lan-list button { text-align:left; }
+    #h5shell .h5-lan-empty { color:#6f8fa8; text-align:center; font-size:13px; }
+    #h5shell #h5lan-code { width:9em; text-transform:uppercase; letter-spacing:.2em; }
+    #h5shell #h5lan-code.h5-addr { width:13em; letter-spacing:.04em; }
+    #h5shell:not(.h5-has-bt) .h5-bt { display:none; }
+    #h5shell[data-screen="main"] .h5-screen[data-name="main"],
+    #h5shell[data-screen="settings"] .h5-screen[data-name="settings"],
+    #h5shell[data-screen="split"] .h5-screen[data-name="split"],
+    #h5shell[data-screen="local"] .h5-screen[data-name="local"],
+    #h5shell[data-screen="pause"] .h5-screen[data-name="pause"],
+    #h5shell[data-screen="connecting"] .h5-screen[data-name="connecting"] { display:block; }
+    #h5shell .h5-title { margin:0 0 4px; font-size:clamp(26px, 6vw, 46px); letter-spacing:.12em;
+      color:#fff; text-shadow:0 0 12px #45e0ff; text-align:center; }
+    #h5shell h2.h5-title { font-size:clamp(22px, 4.5vw, 34px); margin-bottom:16px; }
+    #h5shell .h5-sub { color:#6f8fa8; margin:0 0 22px; letter-spacing:.08em; text-align:center; }
+    #h5shell button { font:inherit; color:#dff4ff; background:rgba(0,8,16,.85);
+      border:2px solid #8fdcff; padding:10px 16px; cursor:pointer; letter-spacing:.08em; }
+    #h5shell button:hover, #h5shell button:focus-visible, #h5shell input:focus, #h5shell select:focus {
+      outline:none; background:rgba(20,60,90,.92); border-color:#fff; box-shadow:0 0 14px #45e0ff; }
+    #h5shell .h5-modes { display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); }
+    #h5shell .h5-mode { text-align:left; min-height:100px; padding:14px; }
+    #h5shell .h5-mode b { display:block; color:#fff; font-size:18px; margin-bottom:6px; }
+    #h5shell .h5-mode span { color:#8fb1c8; font-size:14px; line-height:1.4; letter-spacing:0; }
+    #h5shell .h5-row { display:flex; gap:10px; margin-top:14px; flex-wrap:wrap; justify-content:center; }
+    #h5shell .h5-col { display:flex; flex-direction:column; gap:10px; max-width:320px; margin:0 auto; }
+    #h5shell input, #h5shell select { font:inherit; color:#dff4ff; background:#000;
+      border:1px solid #8fdcff; padding:8px; min-width:0; }
+    #h5shell #h5host { flex:1; min-width:180px; }
+    #h5shell label { display:flex; gap:12px; align-items:center; justify-content:space-between;
+      margin:8px auto; max-width:480px; }
+    #h5shell label input, #h5shell label select { width:60%; }
+    #h5shell .h5-grid { display:grid; grid-template-columns:1fr; column-gap:28px; }
+    #h5shell .h5-grid label { margin:6px auto; width:100%; }
+    /* Settings on a short screen (a phone held sideways): two columns, tighter
+       rows and type, so the whole screen fits without scrolling. */
+    @media (max-height: 560px) and (min-width: 600px) {
+      #h5shell .h5-screen[data-name="settings"] { width:min(980px, 100%); }
+      #h5shell .h5-grid { grid-template-columns:1fr 1fr; }
+      #h5shell .h5-grid label { margin:3px 0; max-width:none; font-size:clamp(12px, 3.4vh, 15px); }
+      #h5shell .h5-grid input, #h5shell .h5-grid select { padding:clamp(2px, 1vh, 6px) 6px; font-size:inherit; }
+      #h5shell h2.h5-title { font-size:clamp(18px, 6vh, 30px); margin-bottom:6px; }
+      #h5shell .h5-note { font-size:clamp(10px, 2.8vh, 13px); margin-top:6px; }
+      #h5shell .h5-row { margin-top:6px; }
+      #h5shell .h5-row button { padding:clamp(4px, 1.6vh, 10px) 16px; }
+      #h5shell .h5-title { font-size:clamp(22px, 9vh, 46px); }
+      #h5shell .h5-sub { margin-bottom:clamp(6px, 3vh, 22px); }
+      #h5shell .h5-mode { min-height:0; padding:clamp(6px, 2.4vh, 14px); }
+      #h5shell .h5-mode span { font-size:clamp(11px, 3vh, 14px); }
+    }
+    /* A narrow portrait screen: smaller type so rows stay on one line. */
+    @media (max-width: 480px) {
+      #h5shell .h5-grid label { font-size:14px; gap:8px; }
+      #h5shell label input, #h5shell label select { width:62%; }
+    }
+    #h5shell .h5-status { min-height:1.3em; text-align:center; color:#8fdcff; margin:10px 0 0; }
+    #h5shell .h5-status.h5-warn { color:#ffb347; }
+    #h5shell .h5-keys, #h5shell .h5-note { color:#6f8fa8; font-size:13px; text-align:center; margin:10px 0 0; }
+    #h5shell .h5-link { display:block; margin:14px auto 0; border:0; background:none; color:#6f8fa8;
+      font-size:13px; text-decoration:underline; padding:4px; }
+    #h5shell .h5-wait { text-align:center; color:#8fdcff; margin:12px 0 0; }
+    #h5shell.h5-ready .h5-wait { display:none; }
+    #h5shell:not(.h5-ready) .h5-mode, #h5shell:not(.h5-ready) [data-act="join"] { opacity:.45; pointer-events:none; }
+    #h5engine { position:fixed; z-index:16; top:calc(.6rem + env(safe-area-inset-top, 0px));
+      right:calc(.6rem + env(safe-area-inset-right, 0px)); font:600 13px system-ui, sans-serif;
+      color:#eee; background:rgba(0,0,0,.6); border:1px solid rgba(255,255,255,.4);
+      border-radius:.4rem; padding:.4rem .7rem; }
+    /* touch screens: the layout switch has the top-right corner, so MENUS goes bottom right */
+    @media (pointer: coarse) {
+      #h5engine { top:auto; bottom:calc(.6rem + env(safe-area-inset-bottom, 0px)); min-height:44px; }
+    }
+    /* ---- the landing screen: a program list, not cards ------------------------ */
+    #h5shell .h5-screen[data-name="main"] { width:min(940px, 100%); }
+    #h5shell .h5-home { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.25fr); gap:44px; align-items:center; }
+    #h5shell .h5-brand { text-align:left; }
+    #h5shell .h5-trail { display:block; width:min(240px, 70%); height:auto; margin:0 0 10px; }
+    #h5shell .h5-screen[data-name="main"] .h5-title { text-align:left; text-shadow:none; color:#e8f6ff;
+      font-size:clamp(28px, 5vw, 46px); letter-spacing:.22em; margin:0; }
+    #h5shell .h5-screen[data-name="main"] .h5-sub { text-align:left; color:#8fdcff; letter-spacing:.18em;
+      font-size:13px; margin:6px 0 18px; padding-top:8px; border-top:3px solid #8fdcff; display:inline-block; }
+    #h5shell .h5-brand .h5-keys, #h5shell .h5-brand .h5-wait, #h5shell .h5-brand .h5-status { text-align:left; }
+    #h5shell .h5-brand .h5-keys { line-height:1.7; font-size:12px; }
+    #h5shell .h5-brand .h5-link { margin:12px 0 0; padding:4px 0; }
+    #h5shell .h5-list { display:flex; flex-direction:column; border-top:1px solid rgba(143,220,255,.35); }
+    #h5shell .h5-list .h5-item { display:flex; align-items:baseline; justify-content:space-between; gap:14px;
+      text-align:left; background:transparent; border:0; border-bottom:1px solid rgba(143,220,255,.18);
+      padding:10px 14px 10px 26px; position:relative; box-shadow:none; color:#dff4ff; min-height:0; }
+    #h5shell .h5-list .h5-item b { font-size:17px; letter-spacing:.12em; font-weight:700; margin:0; display:inline; color:inherit; }
+    #h5shell .h5-list .h5-item span { color:#6f8fa8; font-size:13px; letter-spacing:.04em; white-space:nowrap; }
+    #h5shell .h5-list .h5-item::before { content:''; position:absolute; left:10px; top:50%; width:7px; height:7px;
+      margin-top:-3px; background:currentColor; opacity:0; }
+    #h5shell .h5-list .h5-item:hover, #h5shell .h5-list .h5-item:focus-visible, #h5shell .h5-list .h5-item:focus {
+      background:#8fdcff; color:#001018; box-shadow:none; border-color:#8fdcff; outline:none; }
+    #h5shell .h5-list .h5-item:hover span, #h5shell .h5-list .h5-item:focus span { color:#0b3448; }
+    #h5shell .h5-list .h5-item:hover::before, #h5shell .h5-list .h5-item:focus::before { opacity:1; }
+    #h5shell .h5-joinrow { display:flex; gap:8px; padding:12px 0 0; }
+    #h5shell .h5-joinrow input { flex:1; min-width:0; }
+    #h5shell.h5-public-relay .h5-joinrow { display:none; }
+    #h5shell:not(.h5-ready) .h5-item.h5-mode { opacity:.45; pointer-events:none; }
+    @media (pointer: coarse) {
+      #h5shell .h5-list .h5-desk { display:none; }
+      /* clear the touch arrow pad on the right edge (#touchpad) */
+      #h5shell .h5-home { margin-right:72px; }
+    }
+    /* narrow screens: one column, the list under the name */
+    @media (max-width: 640px) {
+      #h5shell .h5-home { grid-template-columns:1fr; gap:18px; }
+    }
+    /* a phone held sideways: tighter rows so the list fits */
+    @media (max-height: 560px) and (min-width: 600px) {
+      #h5shell .h5-home { gap:28px; }
+      #h5shell .h5-list .h5-item { padding:clamp(3px, 1.3vh, 10px) 12px clamp(3px, 1.3vh, 10px) 24px; }
+      #h5shell .h5-list .h5-item b { font-size:clamp(12px, 3.6vh, 17px); }
+      #h5shell .h5-list .h5-item span { font-size:clamp(10px, 2.8vh, 13px); }
+      #h5shell .h5-trail { margin-bottom:4px; }
+      #h5shell .h5-screen[data-name="main"] .h5-sub { margin-bottom:8px; }
+      #h5shell .h5-joinrow { padding-top:6px; }
+      #h5shell .h5-joinrow input, #h5shell .h5-joinrow button { padding:clamp(3px, 1.2vh, 8px) 10px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!--
+    The loading indicator, and ONLY that. It is removed the moment the runtime
+    is ready and main() is called; there is no button and nothing to click.
+    Module.setStatus writes the download progress into #status, which is worth
+    keeping: the .wasm and the preloaded .data are ~5 MB together and on a cold
+    cache the page would otherwise be a black rectangle for several seconds.
+  -->
+  <div id="overlay">
+    <h1>Armagetron Advanced</h1>
+    <!-- M9: a bar, not bytes. setStatus below parses Emscripten's
+         "Downloading data... (loaded/total)" into value/max; before the first
+         such line the bar has no value attribute and is indeterminate, which is
+         the browser's own "busy" animation. The words stay for a failure. -->
+    <progress id="progress" aria-label="Loading"></progress>
+    <p id="status">Loading&hellip;</p>
+  </div>
+  <!--
+    The width/height attributes are load-bearing, not decoration. The game's
+    default video mode is "desktop resolution" (rScreen.cpp:114 constructs
+    currentScreensetting with ArmageTron_Desktop), which means width+height==0
+    and rScreen.cpp:626-629 substitutes whatever SDL reports as the desktop.
+    Emscripten's SDL_GetVideoInfo answers that with canvas.width/canvas.height
+    (libsdl.js:1400-1405) -- and SDL_SetVideoMode then writes the mode it was
+    given straight back onto the same canvas. So the canvas's size is both the
+    question and the answer: with no attributes here the canvas is HTML's
+    default 300x150 and the game faithfully runs at 300x150.
+
+    THESE TWO NUMBERS ARE NOW THE FALLBACK, NOT THE ANSWER. The script below
+    overwrites them from window.screen before the game boots, which is the
+    whole mechanism behind "high resolution": there is no runtime resize and no
+    sr_ReinitDisplay call anywhere in it. 1024x768 is what a browser with no
+    usable window.screen -- or a throw anywhere in that block -- still gets,
+    which is the size every gate before M5 ran at.
+  -->
+  <canvas id="canvas" width="1024" height="768"
+          tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+
+  <!--
+    ---- PHASE 3: MINIMAL TOUCH SUPPORT --------------------------------------
+
+    THE WHOLE THING IS SIX KEYS AND NO C++. Everything below turns a tap into a
+    KeyboardEvent dispatched at `document` and lets the game's existing keyboard
+    bindings do the rest. That this works at all is a measured fact, not an
+    assumption -- see docs/evidence/phase3-touch/README.md: an event with
+    isTrusted:false spends the game's own uActionTooltip counters exactly as a
+    real key press does, and the menus were walked to a running round by
+    dispatched events alone.
+
+    IT STARTS HIDDEN AND STAYS HIDDEN ON A DESKTOP. `hidden` is on both roots
+    here; only the touch-detection block in the script removes it. Nothing on
+    this page changes for the browsers the Demo currently runs on.
+
+    WHAT IS DELIBERATELY NOT HERE: brake, camera, chat, settings, and any way to
+    rebind. Minimal means playable. Two of those would also inherit open input
+    defects that are not this page's to fix -- `f` does not work even from a
+    real keyboard, and three camera actions have no binding at all (PLAN.md's
+    open items 4 and 8).
+
+    ROUND 2 CHANGED THE LAYOUT AND NOT THE MECHANISM. Six keys still, still
+    dispatched as KeyboardEvents at `document`; what moved is which surface
+    sends which key and when. See the .aa-driving comment in the stylesheet.
+  -->
+  <!-- THE PHONE KEYBOARD's field (script: "THE PHONE KEYBOARD"). Never seen:
+       it exists so a phone has something to open its keyboard for, and what is
+       typed into it goes to the game's own text field. 16 px so iOS doesn't
+       zoom; no autocorrect or capitalisation, which rewrite what was typed. -->
+  <input id="aa-ime" type="text" autocomplete="off" autocorrect="off"
+         autocapitalize="off" spellcheck="false" enterkeyhint="done"
+         aria-hidden="true" tabindex="-1">
+  <!-- Armagetron_HTML5: OUR OWN MENUS (web/page/shell-ui.js), over the live game. -->
+  <div id="h5shell" class="h5-hidden" data-screen="main">
+    <div class="h5-screen" data-name="main">
+      <div class="h5-home">
+        <div class="h5-brand">
+          <svg class="h5-trail" viewBox="0 0 240 60" aria-hidden="true">
+            <polyline points="0,46 92,46 92,14 168,14 168,34 226,34" fill="none" stroke="#8fdcff" stroke-width="3"/>
+            <rect x="224" y="29" width="14" height="10" fill="#e8f6ff"/>
+          </svg>
+          <h1 class="h5-title">ARMAGETRON</h1>
+          <p class="h5-sub">HTML5 &middot; LIGHT CYCLE ARENA</p>
+          <p class="h5-wait">Starting the grid&hellip;</p>
+          <p class="h5-status" id="h5status"></p>
+          <p class="h5-keys">&larr;&rarr; / A D turn &middot; &darr; / S brake &middot; Q E glance<br>middle click view &middot; wheel zoom &middot; M map &middot; Esc menu</p>
+          <button class="h5-link" data-act="engine">classic menus</button>
+        </div>
+        <nav class="h5-list" aria-label="Main menu">
+          <button class="h5-item h5-mode h5-focus" data-act="deathmatch"><b>DEATHMATCH</b><span>4 bots &middot; respawn &middot; 25 kills</span></button>
+          <button class="h5-item h5-mode" data-act="classic"><b>CLASSIC</b><span>rounds &middot; the bot learns</span></button>
+          <button class="h5-item h5-mode" data-act="vios"><b>VIO'S ARCADE</b><span>online</span></button>
+          <button class="h5-item" data-act="local"><b>LOCAL GAME</b><span>wi-fi &middot; bluetooth</span></button>
+          <button class="h5-item h5-desk" data-act="split"><b>SPLIT SCREEN</b><span>2&ndash;4 players</span></button>
+          <button class="h5-item" data-act="saver"><b>SCREENSAVER</b><span>bots duel</span></button>
+          <button class="h5-item" data-act="settings"><b>SETTINGS</b></button>
+          <div class="h5-joinrow">
+            <input id="h5host" type="text" placeholder="host:port" spellcheck="false" autocomplete="off" aria-label="Server address">
+            <button data-act="join">JOIN</button>
+          </div>
+        </nav>
+      </div>
+    </div>
+    <div class="h5-screen" data-name="settings">
+      <h2 class="h5-title">SETTINGS</h2>
+      <div class="h5-grid">
+      <label>Name <input id="h5name" class="h5-focus" type="text" maxlength="16" spellcheck="false" autocomplete="off"></label>
+      <label>Colour <select id="h5color"></select></label>
+      <label>HUD <select id="h5hud"><option value="simple">Simple</option><option value="full">Full</option><option value="off">Off</option></select></label>
+      <label>Camera <select id="h5cam"><option value="near">Near</option><option value="normal">Normal</option><option value="far">Far (stock)</option></select></label>
+      <label>Look <select id="h5look"><option value="solid">Film</option><option value="stock">Stock Armagetron</option></select></label>
+      <label>Minimap <select id="h5map"><option value="off">Off</option><option value="tl">Top left</option><option value="tr">Top right</option><option value="bl">Bottom left</option><option value="br">Bottom right</option></select></label>
+      <label>Map size <select id="h5mapsize"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
+      <label>Screensaver <select id="h5idle"><option value="off">Manual only</option><option value="1">After 1 min idle</option><option value="3">After 3 min idle</option><option value="10">After 10 min idle</option></select></label>
+      <label>Spectating <select id="h5autocam"><option value="auto">Auto camera</option><option value="manual">Manual</option></select></label>
+      <label>Spectator text <select id="h5spectext"><option value="hide">Hidden</option><option value="show">Shown</option></select></label>
+      <label>Relay <input id="h5relay" type="text" spellcheck="false" autocomplete="off"></label>
+      </div>
+      <p class="h5-note">Look and relay changes reload the page.</p>
+      <div class="h5-row"><button data-act="save">SAVE</button><button data-act="back">BACK</button></div>
+    </div>
+    <div class="h5-screen" data-name="split">
+      <h2 class="h5-title">SPLIT SCREEN</h2>
+      <div class="h5-grid h5-sp-match">
+        <label>Players <select id="h5sp-n" class="h5-focus"></select></label>
+        <label>Mode <select id="h5sp-mode"></select></label>
+        <label>Bots <select id="h5sp-bots"></select></label>
+        <label>Teams <select id="h5sp-teams"></select></label>
+        <label>Time limit <select id="h5sp-time"></select></label>
+        <label>Kills to win <select id="h5sp-kills"></select></label>
+        <label>Rounds <select id="h5sp-rounds"></select></label>
+      </div>
+      <div class="h5-sp-row h5-sp-head"><b></b><span>Name</span><span>Colour</span><span>Keys</span><span>Gamepad</span></div>
+      <div id="h5sp-rows"></div>
+      <p class="h5-status" id="h5spstatus"></p>
+      <div class="h5-row"><button data-act="split-start">START</button><button data-act="split-back">BACK</button></div>
+    </div>
+    <div class="h5-screen" data-name="local">
+      <h2 class="h5-title">LOCAL GAME</h2>
+      <div class="h5-grid h5-sp-match">
+        <label>Game name <input id="h5lan-name" class="h5-focus" type="text" maxlength="24" spellcheck="false" autocomplete="off"></label>
+        <label>Mode <select id="h5lan-mode"><option value="deathmatch">Deathmatch (respawn)</option><option value="rounds">Rounds (last one standing)</option></select></label>
+        <label>Bots <select id="h5lan-bots"><option>0</option><option>1</option><option selected>2</option><option>3</option><option>4</option><option>6</option></select></label>
+      </div>
+      <div class="h5-row"><button data-act="lan-host">HOST ON WI-FI</button><button class="h5-bt" data-act="bt-host">HOST OVER BLUETOOTH</button></div>
+      <p class="h5-note">On this Wi-Fi</p>
+      <div id="h5lan-list" class="h5-lan-list"></div>
+      <div class="h5-row">
+        <input id="h5lan-code" type="text" maxlength="4" placeholder="ROOM CODE" spellcheck="false" autocomplete="off" aria-label="Room code">
+        <button data-act="lan-code">JOIN CODE</button>
+        <button class="h5-bt" data-act="bt-find">FIND BLUETOOTH GAMES</button>
+      </div>
+      <div id="h5bt-list" class="h5-lan-list"></div>
+      <p class="h5-status" id="h5lanstatus"></p>
+      <div class="h5-row"><button data-act="local-back">BACK</button></div>
+    </div>
+    <div class="h5-screen" data-name="pause">
+      <h2 class="h5-title">MENU</h2>
+      <p class="h5-note" id="h5pausenote">Paused.</p>
+      <div class="h5-col">
+        <button class="h5-focus" data-act="resume">RESUME</button>
+        <button data-act="settings">SETTINGS</button>
+        <button data-act="leave">LEAVE GAME</button>
+      </div>
+    </div>
+    <div class="h5-screen" data-name="connecting">
+      <h2 class="h5-title" id="h5joining">Joining&hellip;</h2>
+      <div class="h5-col"><button class="h5-focus" data-act="cancel-join">CANCEL</button></div>
+    </div>
+  </div>
+  <div id="aa-turn" aria-live="polite">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#8fdcff" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="6.5" width="19" height="11" rx="2"/><path d="M6 3.5h3M17 20.5h-3"/></svg>
+    <div>TURN YOUR PHONE SIDEWAYS</div>
+  </div>
+  <button id="h5engine" hidden aria-label="Back to Armagetron_HTML5's menus">MENUS</button>
+  <div id="touch" hidden>
+    <!--
+      The tapzone below is Enter and nothing else. It is a LAYER rather than a
+      button because "tap the screen" is what was asked for, and it is a
+      SIBLING of
+      the two turn zones rather than their parent, because the two are never
+      live at the same time: .aa-driving on the container hides whichever the
+      game is not asking for. The three controls below it come later in the
+      document and therefore paint on top of it, which is what makes a tap on
+      one of them not also count as a tap on the screen.
+    -->
+    <div id="tapzone" aria-hidden="true"></div>
+    <!-- LOOKING AROUND (script: "LOOKING AROUND"): over the picture, portrait
+         only, and only while driving, when the picture takes no other taps. -->
+    <div id="lookzone" aria-hidden="true"></div>
+    <div class="tz" id="tz-left"  data-aakey="ArrowLeft"  aria-hidden="true"></div>
+    <div class="tz" id="tz-right" data-aakey="ArrowRight" aria-hidden="true"></div>
+    <div class="tzb" id="tz-brake" data-aakey="ArrowDown" aria-label="Brake">BRAKE</div>
+    <div class="tzb" id="tz-view" aria-label="First or third person">VIEW</div>
+    <button type="button" id="escbtn" data-aakey="Escape"
+            aria-label="Back or in-game menu">Esc</button>
+    <div id="touchpad">
+      <button type="button" data-aakey="ArrowUp"   aria-label="Menu up">&#9650;</button>
+      <button type="button" data-aakey="ArrowDown" aria-label="Menu down">&#9660;</button>
+    </div>
+    <!--
+      M7, THE PAD. Six elements that carry data-aakey and therefore ride the
+      same pointer -> KeyboardEvent wiring as every control above; nothing else
+      about them is new. Shown only under html.aa-gameboy (portrait on a touch
+      device), in BOTH the menu and the round state -- the cross is Up/Down for
+      the menus and Left/Right for the turns (Down brakes, by the game's own
+      cursor-keys binding), Enter is Enter and Esc is Escape -- labelled with
+      the key names since M7.1, because "A" and "B" told the maintainer nothing.
+      The picture above stays a tap-for-Enter surface in menus (#tapzone,
+      clipped to the square in the stylesheet) and is inert in a round.
+      Every target is >= 56 CSS px on both axes at 412 px wide (44 px is the
+      floor on the narrowest phones; the stylesheet has the arithmetic) --
+      because these are held with thumbs, not tapped with fingertips.
+      ENTER IS SUPPRESSED WHILE DRIVING, by the wiring below: the game binds
+      Enter to CHAT in a round, so a mid-round Enter opened the "Say:" line and
+      every turn after it typed into the chat instead of steering (probed
+      2026-09-06: the turn counters stopped moving until Escape). The same
+      rule the picture's tap already follows.
+    -->
+    <div id="pad">
+      <div id="pad-cross">
+        <button type="button" class="pad-btn pad-up"    data-aakey="ArrowUp"    aria-label="Menu up">&#9650;</button>
+        <button type="button" class="pad-btn pad-left"  data-aakey="ArrowLeft"  aria-label="Turn left">&#9664;</button>
+        <button type="button" class="pad-btn pad-right" data-aakey="ArrowRight" aria-label="Turn right">&#9654;</button>
+        <button type="button" class="pad-btn pad-down"  data-aakey="ArrowDown"  aria-label="Menu down">&#9660;</button>
+      </div>
+      <div id="pad-ab">
+        <button type="button" class="pad-btn pad-b" data-aakey="Escape" aria-label="Escape: back, or the in-game menu">Esc</button>
+        <button type="button" class="pad-btn pad-a" data-aakey="Enter"  aria-label="Enter">Enter</button>
+      </div>
+      <!-- THE DRIVING PAD (script: "THE DRIVING PAD"): replaces the cross and
+           Enter/Esc while a cycle of ours is alive. No data-aakey: these zones
+           have their own handlers, for sliding between halves and the long
+           press on Esc. -->
+      <div id="drivepad" aria-label="Driving controls">
+        <div id="dp-left" class="pad-btn" aria-label="Turn left">&#9664;</div>
+        <div id="dp-right" class="pad-btn" aria-label="Turn right">&#9654;</div>
+        <div id="dp-brake" class="pad-btn" aria-label="Brake">&#9660; hold to brake</div>
+        <button type="button" id="dp-esc" class="pad-btn pad-b" data-aakey="Escape" aria-label="Escape: the in-game menu">esc</button>
+      </div>
+      <div id="pad-legend" aria-hidden="true"><span class="lg-drive"><b>hold picture</b>: look around</span></div>
+    </div>
+    <!--
+      M9, THE LAYOUT SWITCH. No data-aakey: it is a page control, not a key.
+      Its label is set by the script from the layout the page is in; the
+      stylesheet shows it only while the game is not driving.
+    -->
+    <button type="button" id="layoutbtn" aria-label="Switch layout">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
+        <rect class="lb-screen" x="9.5" y="4.5" width="9" height="15" rx="1.8"
+              fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M6.2 10.5 A6.4 6.4 0 0 1 11.6 3.3" fill="none" stroke="currentColor"
+              stroke-width="1.7" stroke-linecap="round"/>
+        <path d="M3.6 8.2 L6.2 10.9 L8.9 8.9" fill="none" stroke="currentColor"
+              stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span id="layoutbtn-label">Layout</span>
+    </button>
+  </div>
+
+  <!--
+    WHAT USED TO BE HERE: the reload chip ("Rotated -- reload to lay it out for
+    this one, the round restarts"). M9 removed it: the layout is decided when
+    the game starts and a rotation after that changes nothing; the switch is
+    the layout button (id layoutbtn) inside the touch overlay, in menus only.
+  -->
+
+  <!--
+    THE UPDATE CHIP. Hidden until the installed app has a new build waiting;
+    web/page/offline.js says when, THE START ORDER wires the tap.
+  -->
+  <button type="button" id="updatechip" hidden>Update ready &middot; restart</button>
+
+  <!--
+    ?diag=1 ONLY. Empty, display:none and untouched unless the query parameter is
+    present; the block that fills it is the last thing in the script. It exists
+    because this port has no way to measure a phone -- the maintainer is the
+    instrument, and an instrument needs a dial.
+  -->
+  <div id="diag" hidden></div>
+
+  <!-- @page-module web/page/game.js -->
+  <!-- @page-module web/page/page-config.js -->
+  <!-- @page-module web/page/touch-input.js -->
+  <!-- @page-module web/page/params.js -->
+  <!-- @page-module web/page/layout.js -->
+  <!-- @page-module web/page/phone-keyboard.js -->
+  <!-- @page-module web/page/page-lifecycle.js -->
+  <!-- @page-module web/page/audio.js -->
+  <!-- @page-module web/page/diag.js -->
+  <!-- @page-module web/page/offline.js -->
+  <!-- @page-module web/page/loading.js -->
+  <!-- @page-module web/page/film-fx.js -->
+  <!-- @page-module web/page/gamepad.js -->
+  <!-- @page-module web/page/lan.js -->
+  <!-- @page-module web/page/shell-ui.js -->
+
+  <script>
+    // THE PAGE. The modules are web/page/*.js, inlined above; this script wires
+    // them to the DOM. It reports failures first, then only DEFINES -- `game`,
+    // the layout and sizing, the touch surfaces, `Module` (preRun: /persist and
+    // the default name; onRuntimeInitialized: the page config, then
+    // startGame) -- and "THE START ORDER" at the bottom runs them, in order.
+    // Blocks reach each other only through the names declared in this script.
+    // window.AA_* is for gates and measurement pages: the page writes
+    // AA_TOUCH, AA_GAMEBOY, AA_DEFAULT_NAME, AA_GAME, AA_START and two
+    // counters, and reads back only the counters (to add to them) and
+    // AA_CANVAS_SIZE, which a measurement page sets.
+    const statusEl  = document.getElementById('status');
+    const overlayEl = document.getElementById('overlay');
+
+    // Both the .wasm and the .data package are fetched from inside
+    // armagetronad.js with plain fetch()/XHR calls that are never awaited
+    // with a .catch() by the generated loader itself -- a 404 or network
+    // failure on either one surfaces only as an unhandled promise
+    // rejection, not as a thrown exception armagetronad.js itself reports.
+    // Module.onAbort, by contrast, only fires for the runtime's OWN
+    // abort() calls (assertion failures, out-of-memory, a bad
+    // Module.instantiateWasm) -- it does not fire for a missing file.
+    // Without handling both, the failure mode looks identical to a slow
+    // load: the page just sits on "Loading..." forever with the button
+    // disabled and nothing else visible anywhere in the UI.
+    // The loading bar (web/page/loading.js reports). Until the first report
+    // the bar has no value and shows the browser's own "busy" animation; with
+    // the build's sizes it fills with the bytes of both downloads. Once both
+    // are in, the game still compiles and starts, which on a slow phone takes
+    // a while: the words say so, instead of "Loading..." on a full bar.
+    function showLoading(loaded, total, done) {
+      const bar = document.getElementById('progress');
+      if (!bar || !document.body.contains(overlayEl) || statusEl.classList.contains('error')) return;
+      if (done) {
+        bar.max = 1;
+        bar.value = 1;
+        statusEl.textContent = 'Starting\u2026';
+      } else if (total) {
+        bar.max = total;
+        bar.value = loaded;
+      }
+    }
+
+    function showFailure(message) {
+      const text = 'Failed to load: ' + message +
+        '. Pages opened from disk (file://) do not run; serve them over HTTP.';
+      if (document.body.contains(overlayEl)) {
+        statusEl.textContent = text;
+        statusEl.classList.add('error');
+      } else {
+        // The overlay was already removed by a successful start, so failure
+        // happened after the game was already running -- put the message
+        // somewhere visible instead of silently doing nothing.
+        const banner = document.createElement('div');
+        banner.textContent = text;
+        banner.style.cssText =
+          'position:fixed;top:0;left:0;right:0;padding:.5rem 1rem;' +
+          'background:#500;color:#fff;font:14px system-ui, sans-serif;z-index:9999';
+        document.body.prepend(banner);
+      }
+      console.error(message);
+    }
+    window.onerror = (message) => showFailure(String(message));
+    window.onunhandledrejection = (event) => showFailure(String(event.reason));
+
+    // THE GAME, AS THE PAGE SEES IT: web/page/game.js. Every call into the
+    // wasm and every synthetic key goes through this one object. `Module` is
+    // the `var` declared further down, so this asks for it at call time.
+    const game = AAGame.create({
+      module: () => (typeof Module !== 'undefined' ? Module : undefined),
+      send: (type, init) => document.dispatchEvent(new KeyboardEvent(type,
+        Object.assign({ bubbles: true, cancelable: true }, init))),
+    });
+    // The same object for the gates: they ask game.context().menu / .cycle /
+    // .driving and press keys by name, not bits and key codes.
+    window.AA_GAME = game;
+
+    // Without preserveDrawingBuffer the canvas renders BLACK -- not "wrong
+    // colours", not "flickering", solid black -- while the game underneath is
+    // drawing a perfectly correct frame. Measured that way round: forcing the
+    // flag on and reading the framebuffer back showed 544849 of 786432 pixels
+    // non-black at a moment when Page.captureScreenshot returned an all-black
+    // image.
+    //
+    // Why: WebGL discards the drawing buffer after every composite unless this
+    // attribute is set. That is normally invisible, because a normal WebGL app
+    // draws its whole frame inside one requestAnimationFrame callback, so a
+    // composite can only ever happen at a frame boundary. This game does not
+    // have a frame callback at all -- it is a 2003 desktop main loop that
+    // Asyncify chops into pieces at every emscripten_sleep(), and those land
+    // *inside* the frame: rSysDep::SwapGL() yields before the buffer swap,
+    // tDelay()/sr_LimitFPS() yield again, and rConsoleGraph.cpp:67 yields once
+    // per line of console output. The browser therefore composites at an
+    // arbitrary mid-frame moment, discards the buffer, and the next composite
+    // shows only whatever was drawn since -- usually nothing, because the
+    // game's next act is glClear.
+    //
+    // Emscripten's SDL 1.2 shim builds the context attributes itself from the
+    // SDL_GL_* attributes (libsdl.js:407-412) and offers no Module hook to add
+    // to them, so the only place to inject this is the canvas's own
+    // getContext, which GL.createContext calls as an instance method
+    // (libwebgl.js:782-789). Patching the instance rather than
+    // HTMLCanvasElement.prototype keeps the change to this one element, and
+    // spreading the existing attributes rather than replacing them preserves
+    // the depth/stencil/alpha/antialias choices SDL derived from the game's
+    // own sr_SetGLAttributes call.
+    //
+    // This is a correctness fix, not a tuning knob: do not "optimise" it away.
+    // The real fix is to align rendering to requestAnimationFrame, which is
+    // M2/M5's problem; until then this is what makes the picture appear.
+    function keepTheDrawingBuffer() {
+      const canvas = document.getElementById('canvas');
+      const realGetContext = canvas.getContext.bind(canvas);
+      canvas.getContext = (type, attrs) => realGetContext(
+        type,
+        String(type).startsWith('webgl')
+          ? Object.assign({}, attrs || {}, { preserveDrawingBuffer: true })
+          : attrs
+      );
+    }
+
+    // ---- M5: the canvas is sized from the VIEWPORT, before the game boots -
+    //
+    // WHY THIS IS THE WHOLE FIX. The comment on the <canvas> above spells out
+    // the mechanism: the game's default video mode is ArmageTron_Desktop, so
+    // it asks SDL for the desktop size, and Emscripten answers that question
+    // with canvas.width/canvas.height. Setting them here -- before
+    // armagetronad.js is even fetched, and therefore long before main() calls
+    // SDL_SetVideoMode -- makes the game INITIALISE at this resolution. There
+    // is no resize, no second SDL_SetVideoMode and no sr_ReinitDisplay
+    // involved, which is deliberate: that path is a separate, diagnosed
+    // problem (docs/evidence/m5-defect-a-resolution) and this does not touch
+    // it.
+    //
+    // WHY window.innerWidth/innerHeight AND NOT window.screen. The thing the
+    // player is looking at is the browser window, not the display: screen
+    // includes the OS menu bar, the browser's own toolbars and, on a
+    // multi-monitor desktop, a geometry that has nothing to do with where this
+    // window is. Sizing from the viewport also makes the load-time state
+    // exactly 1:1 -- backing store, CSS size and screen pixels are all the same
+    // number, so nothing is scaled and there is no aspect ratio to choose: the
+    // aspect IS whatever shape the window is. F11 before loading the page
+    // therefore gives a genuinely native-resolution fullscreen game with no
+    // Fullscreen API code on this page at all, which is the right way round --
+    // forcing a browser into fullscreen belongs to the visitor, not to us.
+    //
+    // THE SIZE IS TAKEN ONCE, AT LOAD, AND A LATER WINDOW RESIZE DOES NOT MOVE
+    // IT. That is deliberate and it is the whole reason this approach is safe;
+    // do not "fix" it with a resize listener without reading this paragraph.
+    // Writing canvas.width later WOULD resize the drawing buffer, but the
+    // game's viewport, projection and HUD layout were all computed from what
+    // it read at boot (sr_screenWidth/sr_screenHeight), so the picture would be
+    // rendered for the old shape into the new buffer. Making it follow
+    // properly means calling SDL_SetVideoMode again, i.e. sr_ReinitDisplay --
+    // the path this task exists to avoid. So the CSS rule on #canvas scales the
+    // existing buffer instead: grow the window and the picture goes slightly
+    // soft, shrink it and it downsamples cleanly, press F11 and it scales up.
+    // Reload and it is crisp again at the new size. A resize listener that
+    // resized the buffer AND re-inited is worth TRYING one day -- 4c measured
+    // sr_ReinitDisplay as working, with textures surviving and no context loss
+    // -- but it is a live re-init on every drag of a window edge, and it is not
+    // being built here.
+    //
+    // devicePixelRatio IS APPLIED, and the reason is a measurement that
+    // falsified the obvious prediction. The prediction was that dpr would be
+    // unaffordable: this machine's display is 3360x1890 CSS px at dpr 2, so a
+    // maximised window is ~24 megapixels against the 0.79 this port used to run
+    // at. docs/evidence/m5-startup swept nine backing-store sizes through the
+    // M2 frame sampler and the frame-time distribution DID NOT MOVE: 60 fps
+    // median at 0.79 Mpx and 60 fps median at 33.2 Mpx (7680x4320), with p50
+    // frame time pinned at 16.7 ms -- the MAX_FPS 60 cap -- the whole way, and
+    // p90/p99 flat within noise. This port is not fill-bound. Its per-frame
+    // cost is the CPU side of -sLEGACY_GL_EMULATION's immediate-mode
+    // translation, which does not depend on the resolution at all. Applying dpr
+    // is what makes the canvas 1:1 with the PHYSICAL pixels of a HiDPI panel
+    // rather than with its CSS pixels; on a dpr-1 display the two are the same
+    // number and this multiplication does nothing.
+    //
+    // THE CAP IS THEREFORE NOT A FRAME-RATE CAP, and saying so is the point.
+    // Nothing measured here asks for one. It is an allocation bound for GPUs
+    // this sweep could not run on: the drawing buffer is colour + depth +
+    // stencil with preserveDrawingBuffer, ~8 bytes per pixel, so an uncapped
+    // 8K panel would ask a driver for a quarter of a gigabyte before the game
+    // draws anything.
+    //
+    // WHY 3840x2160 AND NOT SOMETHING SMALLER. Because a dpr-1 4K window
+    // reaches exactly that area on its own, so this cap is the worst case
+    // WHETHER OR NOT dpr is applied -- applying dpr adds no new worst case, it
+    // only raises the resolution on a HiDPI panel up to the same bound.
+    // Measured directly at 3840x2160: 60 fps median, 58 fps worst whole second,
+    // p50 16.7 ms. PLAN.md's Demo bar is 30.
+    //
+    // The cap is applied by AREA with the window's aspect ratio preserved,
+    // because the aspect ratio is what the game builds its projection from:
+    // rViewport::Perspective derives `aspectratio` from sr_screenWidth /
+    // sr_screenHeight and feeds it to glFrustum, widening the horizontal fov
+    // for anything past 1.5 rather than stretching the image (and
+    // rViewport::GetSubBox clamps the HUD with sr_HUDMaxWidth for the same
+    // reason). Clamping width and height independently would hand it a shape
+    // the window does not have.
+    //
+    // window.AA_CANVAS_SIZE IS A MEASUREMENT HOOK AND NOTHING ELSE. Nothing in
+    // the shipped page defines it. docs/evidence/m5-startup's generator writes
+    // control pages by injecting one <script> that sets it immediately after
+    // <body>, which is how the sweep holds everything except the resolution
+    // constant. Keep it: without it a resolution measurement has to be a
+    // rebuild, and a rebuild is not the same binary.
+    const MAX_CANVAS_PIXELS = 3840 * 2160;
+
+    // ?dpr=N IS AN EXPERIMENT, AND IT IS THE ONLY WAY THIS PORT CAN ASK A PHONE
+    // A QUESTION. Nothing in the shipped flow sets it and it is not linked from
+    // anywhere; the default remains window.devicePixelRatio exactly as before.
+    //
+    // WHAT IT IS FOR, precisely. This port is CPU-bound on a desktop, not
+    // fill-bound: docs/evidence/m5-startup swept nine backing-store sizes and
+    // the frame-time distribution DID NOT MOVE -- 60 fps median at 0.79 Mpx and
+    // 60 fps median at 33.2 Mpx, p50 pinned at 16.7 ms throughout. Whether that
+    // also holds on a phone GPU is unknown and cannot be measured from here.
+    // ?dpr=1 loads the SAME BUILD at 1/dpr^2 of the pixels (1/9 on a dpr-3
+    // phone), so one A/B on the device decides it:
+    //
+    //     it feels smoother at ?dpr=1  -> fill-bound, resolution is the lever
+    //     it feels identical           -> CPU-bound, resolution is a red herring
+    //
+    // A value out of (0, 8] is ignored rather than clamped, because a typo that
+    // silently half-ran the experiment would be worse than one that visibly
+    // did nothing -- the [DISPLAY] line says which happened either way.
+    const readNumberParam = (tag, name, min, max) => {
+      try {
+        const p = AAParams.number(location.search, tag, name, min, max);
+        if (p.ignored) console.log(p.ignored);
+        return p.value;
+      } catch (e) { return null; }  // a browser without URLSearchParams
+    };
+
+    // THE PER-AXIS GPU LIMIT, AND WHY IT IS NOT THE SAME THING AS THE AREA CAP
+    // ABOVE. MAX_CANVAS_PIXELS is an allocation bound chosen by this page. This
+    // is the driver's own hard limit, and exceeding it does not fail loudly: a
+    // WebGL drawing buffer larger than MAX_RENDERBUFFER_SIZE / MAX_VIEWPORT_DIMS
+    // is silently CLAMPED, so gl.drawingBufferWidth/Height come back smaller
+    // than canvas.width/height while the attributes keep the numbers you asked
+    // for. Everything downstream then disagrees with the truth: the game reads
+    // canvas.width/height through SDL_GetVideoInfo and builds glViewport and
+    // glFrustum from them, and the browser scales the real, smaller buffer over
+    // the element box. If the clamp is not proportional, THAT is a genuinely
+    // stretched picture -- and it is the only mechanism left that can produce
+    // one on this page (docs/evidence/phone-feedback rules out both the CSS and
+    // the projection by measurement).
+    //
+    // Desktop GPUs report 16384 or 32768 here, so a 4K window never comes near
+    // it and this code is inert -- which is exactly why no desktop test could
+    // ever have found the problem. Phone GPUs commonly report 4096, and a
+    // 1440p phone in landscape at dpr 3.5 asks for 3122 -- close enough that
+    // the next phone is not.
+    //
+    // Measured on a THROWAWAY 1x1 canvas rather than on #canvas: creating a
+    // context on the real canvas here would hand SDL a context it did not make,
+    // with attributes it did not choose. A discarded context costs a few ms and
+    // tells the truth about the same driver.
+    const gpuAxisLimit = () => {
+      try {
+        const probe = document.createElement('canvas');
+        probe.width = probe.height = 1;
+        const gl = probe.getContext('webgl') ||
+                   probe.getContext('experimental-webgl');
+        if (!gl) return null;
+        const rb = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 0;
+        const vp = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+        const vpMin = (vp && vp.length === 2) ? Math.min(vp[0], vp[1]) : 0;
+        const lim = Math.min(rb || Infinity, vpMin || Infinity);
+        // Losing the context immediately keeps this from occupying one of the
+        // browser's small pool of live WebGL contexts for the session.
+        const lose = gl.getExtension('WEBGL_lose_context');
+        if (lose) lose.loseContext();
+        return isFinite(lim) && lim > 0 ? lim : null;
+      } catch (e) { return null; }
+    };
+
+    // WHICH WAY UP IS THE VIEWPORT? Asked of innerWidth/innerHeight FIRST and
+    // of the media query only as a fallback, and the order is a bug fix rather
+    // than a preference. innerWidth/innerHeight is the quantity that actually
+    // matters -- it is what sizeCanvas() reads and therefore what the game's
+    // projection is built from -- and '(orientation: portrait)' is a second
+    // opinion about it. Measured: under Chrome's device emulation, on a page
+    // that was painting nothing at the time, a metrics override updated
+    // innerWidth/innerHeight immediately while the media query's change event
+    // did not arrive for SIXTY-NINE SECONDS, apparently waiting for a paint
+    // that an idle page never produced
+    // (docs/evidence/phone-feedback/README.md has the transcript). Trusting the
+    // query alone therefore leaves a page's own idea of which way up it is
+    // depending on something else repainting it.
+    const viewportIsPortrait = () => {
+      let media = false;
+      if (!(window.innerWidth > 0 && window.innerHeight > 0)) {
+        try { media = window.matchMedia('(orientation: portrait)').matches; } catch (e) { media = false; }
+      }
+      return AALayout.isPortrait(window.innerWidth, window.innerHeight, media);
+    };
+
+    // ---- is this a touch device? ------------------------------------
+    //
+    // '(hover: none) and (pointer: coarse)' is the media query for "the
+    // primary input is a finger", which is the question being asked -- a
+    // touchscreen laptop answers `true` to navigator.maxTouchPoints > 0 and
+    // must NOT get an overlay over its keyboard-driven game.
+    //
+    // ?touch=1 / ?touch=0 override it, for two reasons that are not the same:
+    // a harness needs to force the overlay on under device emulation (whose
+    // media features are not guaranteed to track the metrics override), and a
+    // visitor on a device this query gets wrong needs a way out. Nothing in
+    // the shipped flow sets either.
+    const decideTouch = () => {
+      let coarse;
+      try { coarse = window.matchMedia('(hover: none) and (pointer: coarse)').matches; }
+      catch (e) { coarse = e; }
+      try { return AALayout.decideTouch(location.search, coarse); }
+      catch (e) { return AALayout.decideTouch('', coarse); }  // a browser without URLSearchParams
+    };
+
+    // THE TOUCH DECISION IS MADE HERE, BEFORE SIZING, because the Game Boy
+    // layout is a decision about the backing store's SHAPE and sizeCanvas runs
+    // at parse time, ~90 lines before the touch block used to decide. Same
+    // inputs (?touch= then the media query), same log line, one place.
+    const touchDecision = decideTouch();
+    // Published so the four blocks that need to know -- the Game Boy decision
+    // on the next lines, then the camera tuning, the sparks default and the
+    // diagnostic readout -- ask this decision rather than re-deriving it and
+    // risking a different answer. The touch overlay is not one of them: it is in
+    // this same scope and reads the lexical touchDecision directly.
+    function announceTouch() {
+      window.AA_TOUCH = touchDecision.on;
+    // One machine-readable line, so a gate can assert which branch ran rather
+    // than inferring it from a screenshot.
+      console.log('[TOUCH] enabled=' + touchDecision.on + ' (' + touchDecision.why + ')' +
+                  ' maxTouchPoints=' + (navigator.maxTouchPoints || 0));
+    }
+    // ON A PHONE: TOUCH INPUT (web/page/touch-input.js), the held keys of
+    // every touch surface and one reading of the game per tick for all of
+    // them, ticked once every surface below has subscribed; and THE PHONE
+    // KEYBOARD (web/page/phone-keyboard.js), which types into the game's own
+    // text fields. A desktop gets neither.
+    let touchInput = null, keyboard = null;
+    function createTouchModules() {
+      if (!touchDecision.on) return;
+      touchInput = AATouchInput.create(game, (line) => console.log(line));
+      keyboard = AAPhoneKeyboard.create({
+        game, ime: document.getElementById('aa-ime'), doc: document,
+        log: (line) => console.log(line),
+        viewport: window.visualViewport || null, innerHeight: () => window.innerHeight,
+      });
+    }
+    // GAME BOY = a touch device in portrait when the game STARTS -- or told to
+    // be, by ?layout=portrait; ?layout=landscape is the full layout regardless
+    // of how the phone is held. A desktop never gets the Game Boy whatever its
+    // window shape or parameter. THE DECISION IS MADE TWICE AND THEN NEVER
+    // AGAIN (M9): here at parse time, so the first paint has the right shape,
+    // and once more inside startGame() right before main(), so a phone turned
+    // while the ~5 MB wasm downloads boots into the orientation it is actually
+    // held in. After main() nothing on this page re-decides: a rotation
+    // mid-game changes nothing, and the switch is #layoutbtn, a reload with the
+    // parameter, offered in menus only.
+    // Armagetron_HTML5: phones always play sideways. A touch device gets the
+    // landscape layout unless the URL asks for ?layout=portrait (kept for the
+    // touch gates), the Android app is locked sideways (AndroidManifest.xml),
+    // and a browser is asked to lock in full screen, the only place
+    // screen.orientation.lock is allowed. Held upright without a lock, the page
+    // asks to be turned (#aa-turn).
+    const urlLayout = (() => { try { return AALayout.layoutParam(location.search); } catch (e) { return null; } })();
+    const layoutParam = urlLayout || (touchDecision.on ? 'landscape' : null);
+    if (urlLayout) document.documentElement.classList.add('aa-layout-url');
+    const lockLandscape = () => {
+      try {
+        if (!screen.orientation || !screen.orientation.lock) return;
+        const p = screen.orientation.lock('landscape');
+        if (p && p.catch) p.catch(() => {});
+      } catch (e) { /* not allowed here */ }
+    };
+    if (touchDecision.on) {
+      lockLandscape();
+      document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) lockLandscape(); });
+      const turnCheck = () => {
+        const upright = !urlLayout && window.innerHeight > window.innerWidth;
+        document.documentElement.classList.toggle('aa-turn', upright);
+      };
+      turnCheck();
+      window.addEventListener('resize', turnCheck);
+    }
+    const decideGameboy = () =>
+      AALayout.decideGameboy(touchDecision.on, layoutParam, viewportIsPortrait());
+    let gameboy = false;
+    const applyLayoutDecision = (why) => {
+      gameboy = decideGameboy();
+      window.AA_GAMEBOY = gameboy;   // for the gates
+      document.documentElement.classList.toggle('aa-gameboy', gameboy);
+      console.log('[DISPLAY] layout=' + (gameboy ? 'gameboy' : 'full') +
+                  (layoutParam ? ' (from ?layout=' + layoutParam + ')' : ' (from the orientation)') +
+                  ' ' + why);
+    };
+
+    // sizeCanvas() IS CALLED TWICE, BOTH TIMES BEFORE main(), AND NEVER AFTER.
+    // Once at parse time (the line right after the function), so the first
+    // paint has the right shape; once from startGame() right before
+    // Module.callMain, so a phone turned during the download boots into the
+    // orientation it is held in (M9 -- the deleted M5 hold did the same for
+    // one direction). It is NOT a resize handler and must not become one: the
+    // long paragraph above about sr_ReinitDisplay still stands, and a call
+    // after main() would resize a backing store the game has already read.
+    //
+    // IT RUNS AFTER THE LAYOUT DECISION ABOVE, AND THAT ORDER IS LOAD-BEARING.
+    // The Game Boy branch inside reads window.AA_GAMEBOY to choose the backing
+    // store's SHAPE, and a shape is not a size: the game reads it once through
+    // SDL_GetVideoInfo and builds glViewport and glFrustum from it, so there is
+    // no later moment at which a wrong one could be corrected. relayoutBeforeMain
+    // below re-runs the decision and then this, in that order, for the same
+    // reason.
+    //
+    // The `why` argument names the call site in the [DISPLAY] line so a
+    // transcript says which call produced a given size.
+    function sizeCanvas(why) {
+      const canvas = document.getElementById('canvas');
+      // Told to the stylesheet rather than derived by it, because CSS has no
+      // way to read a canvas's width/height attributes. See the #canvas rule.
+      const publishAspect = () => document.documentElement.style
+        .setProperty('--aa-aspect', String(canvas.width / canvas.height));
+      try {
+        const forced = window.AA_CANVAS_SIZE;
+        if (Array.isArray(forced) && forced.length === 2 &&
+            forced[0] > 0 && forced[1] > 0) {
+          canvas.width  = Math.round(forced[0]);
+          canvas.height = Math.round(forced[1]);
+          publishAspect();
+          console.log('[DISPLAY] AA_CANVAS_SIZE override -> canvas ' +
+                      canvas.width + 'x' + canvas.height);
+          return;
+        }
+        const dprOverride = readNumberParam('[DISPLAY]', 'dpr', 0.05, 8);
+        const dpr = dprOverride !== null ? dprOverride
+                                         : (window.devicePixelRatio || 1);
+        // THE ARITHMETIC IS AALayout.canvasSize (web/page/layout.js). What it
+        // does, in order:
+        //  - ?layout= SIZES FOR THE LAYOUT ASKED FOR, NOT FOR THE VIEWPORT
+        //    HELD: a phone held landscape that asked for the Game Boy gets a
+        //    square sized as if it were upright (and the player turns it), a
+        //    phone held upright that asked for landscape gets the wide backing
+        //    store it will have once turned. Without the parameter the
+        //    viewport is the truth.
+        //  - THE GAME BOY SQUARE. Side = the CSS width, capped at 60 % of the
+        //    CSS height so the pad below keeps at least 40 % on a
+        //    tall-but-wide tablet. Aspect 1 is the best of the three shapes
+        //    this game gets on a phone: rViewport::Perspective makes it 90 x 90
+        //    degrees (landscape ~111 x 67, full portrait ~131 vertical).
+        //    docs/evidence/phone-round2/fov/README.md.
+        //  - The area cap, then the GPU's per-axis limit. Both scale the two
+        //    axes by the SAME factor: the aspect ratio is what
+        //    rViewport::Perspective builds the frustum from, so clamping the
+        //    axes independently would hand the game a shape the window does
+        //    not have -- i.e. it would CAUSE the defect the clamp avoids.
+        const axisLimit = gpuAxisLimit();
+        const size = AALayout.canvasSize({
+          vw: window.innerWidth, vh: window.innerHeight, dpr, layout: layoutParam,
+          gameboy, maxPixels: MAX_CANVAS_PIXELS, axisLimit,
+        });
+        if (!size) {
+          console.log('[DISPLAY] no usable viewport, keeping canvas ' +
+                      canvas.width + 'x' + canvas.height);
+          publishAspect();
+          return;
+        }
+        const { w, h, vw, vh, squareCss, capped, axisClamped } = size;
+        canvas.width  = w;
+        canvas.height = h;
+        publishAspect();
+        // Told to the stylesheet for the same reason --aa-aspect is: CSS cannot
+        // read these numbers. Set in BOTH layouts -- 0px when this is not a
+        // Game Boy load -- because it is ONE quantity, "how tall the square
+        // is", and 0px is its true answer when there is no square. Publishing
+        // it in both branches is what lets a reader (a gate) take the variable
+        // as the page's own answer instead of having to tell "no square" apart
+        // from "never set". The var(--aa-square,
+        // 100vw) fallback the pad's rules carry is for that second case only --
+        // sizeCanvas returned or threw before this line, which is three paths:
+        // the AA_CANVAS_SIZE override and the no-usable-viewport guard both
+        // return above, and the catch below swallows a throw -- and not for the
+        // full layout, whose rules are all html.aa-gameboy-scoped and never
+        // read it.
+        document.documentElement.style.setProperty('--aa-square',
+          gameboy ? squareCss + 'px' : '0px');
+        console.log('[DISPLAY] ' + why + ': viewport ' + vw + 'x' + vh +
+                    ' dpr ' + dpr +
+                    (dprOverride !== null ? ' (?dpr override)' : '') +
+                    ' -> canvas ' + w + 'x' + h +
+                    ' aspect ' + (w / h).toFixed(4) +
+                    (capped ? ' (capped at ' + MAX_CANVAS_PIXELS + ' px)' : '') +
+                    ' gpu-axis-limit ' + (axisLimit || 'unknown') +
+                    (axisClamped ? ' (CLAMPED to it)' : '') +
+                    (gameboy ? ' gameboy square ' + squareCss + 'css'
+                                       : ''));
+      } catch (e) {
+        // Falling back to the attributes on the element is a working game at
+        // 1024x768, so this must never be allowed to escape and turn into
+        // showFailure's red banner over a page that never starts.
+        console.log('[DISPLAY] sizing failed, keeping canvas ' +
+                    canvas.width + 'x' + canvas.height + ': ' + e);
+      }
+    }
+    // THE SECOND AND LAST SIZING, from startGame() and nowhere else (M9). The
+    // decision first, then the size, in the order the comments above argue.
+    const relayoutBeforeMain = () => {
+      applyLayoutDecision('before main');
+      sizeCanvas('before main');
+    };
+    // #layoutbtn's label names the layout the tap GOES TO. Set on a phone at
+    // parse time and again by startGame once it has made the final decision;
+    // before that the button is behind the loading overlay anyway.
+    const labelLayoutButton = () => {
+      // The SPAN, not the button: the button also holds the icon, and
+      // assigning textContent to it would delete that. The aria-label says
+      // the same thing for anything that reads the button rather than sees it.
+      const text = gameboy ? 'Landscape layout' : 'Portrait layout';
+      document.getElementById('layoutbtn-label').textContent = text;
+      document.getElementById('layoutbtn').setAttribute('aria-label',
+        'Switch to the ' + text.toLowerCase());
+    };
+
+    // ---- PHASE 3: TOUCH INPUT ------------------------------------------
+    //
+    // THE MECHANISM, AND WHY IT IS ALLOWED TO BE THIS SMALL. Emscripten's SDL 1.2
+    // shim registers keydown/keyup/keypress on `document` (its SDL_Init sets
+    // keyboardListeningElement = document) and SDL.receiveEvent pushes whatever
+    // it is handed straight into SDL.events. It NEVER reads event.isTrusted. The
+    // only property on the delivery path that carries meaning is event.keyCode,
+    // which SDL.lookupKeyCodeForEvent maps through SDL.keyCodes -- 37 -> 1104 and
+    // 39 -> 1103, which are exactly the keysyms this game's user.cfg binds
+    // CYCLE_TURN_LEFT and CYCLE_TURN_RIGHT to. So a hand-built KeyboardEvent is
+    // indistinguishable from a real key press to everything downstream.
+    //
+    // THAT IS MEASURED, NOT REASONED. It was the gate for this whole phase,
+    // because trust demonstrably matters elsewhere in this port (a synthetic
+    // click is not a user gesture, which is why M4's audio work routed around
+    // it). web/tools/synthetic-key-gate.steps spends the game's own
+    // uActionTooltip counters with dispatched events -- CYCLE_TURN_LEFT_TOOLTIP
+    // 2 -> 0 from three synthetic ArrowLefts, CYCLE_TURN_RIGHT_TOOLTIP 3 -> 0
+    // from four synthetic ArrowRights -- and uBindPlayer::DoActivate decrements
+    // those ONLY when the player's cycle object accepted and executed the turn.
+    // docs/evidence/phase3-touch/README.md has the transcript and the caveats.
+    //
+    // DISPATCHED AT `document`, NOT AT THE CANVAS. Both work (the gate measured
+    // both), but the canvas only works by BUBBLING to document, so it depends on
+    // where in the tree the target sits. Aiming at the listener's own element
+    // removes that dependency entirely.
+    //
+    // NO ARTIFICIAL MINIMUM HOLD BETWEEN keydown AND keyup, and this was a
+    // deliberate decision rather than an omission. It looks like a race -- a
+    // flick tap could produce both within a few milliseconds, faster than the
+    // game's Asyncify-chopped loop yields -- and it is not one: receiveEvent
+    // only ever pushes onto the SDL.events array, and SDL_PollEvent drains that
+    // array in order whenever the game next asks. The turn fires on the queued
+    // keydown regardless of how long ago it was queued. A timer here would add a
+    // real hazard (a deferred keyup overtaking the next press of the same key)
+    // to remove an imaginary one.
+    function setUpTouchControls() {
+      const touchEl = document.getElementById('touch');
+      // REUSED, NOT RE-DERIVED. The decision, its [TOUCH] line and
+      // window.AA_TOUCH all moved above sizeCanvas (see the block there), so
+      // the overlay and the backing store's shape can never disagree about
+      // whether this is a touch device.
+      const decision = touchDecision;
+      if (!decision.on) return;
+      touchEl.hidden = false;
+
+      // ---- wiring ------------------------------------------------------
+      //
+      // Pointer events rather than touch events: they are what Chrome emits for
+      // a finger AND for a mouse, so the same three handlers cover a real phone
+      // and a device-emulation run, and setPointerCapture guarantees the keyup
+      // even when the finger slides off the element it started on -- which on a
+      // half-screen steering zone it constantly does.
+      //
+      // Each finger is its own owner in touchInput, so two thumbs work:
+      // pressing both halves holds both turn keys, and lifting one releases
+      // only that one.
+      const owner = (ev) => 'btn:' + ev.pointerId;
+      const down = (ev) => {
+        const el = ev.currentTarget;
+        const name = el.dataset.aakey;
+        if (!name || touchInput.holds(owner(ev)) !== undefined) return;
+        // preventDefault suppresses the compatibility mouse events and the
+        // double-tap-zoom gesture. It does NOT stop propagation, which matters:
+        // the audio resume (web/page/audio.js) listens on window for the
+        // pointerup that follows, and a stopped event would never reach it.
+        ev.preventDefault();
+        // ENTER ON THE PAD IS A MENU KEY ONLY: AATouchInput.padSendsEnter
+        // ("ENTER IS CHAT IN A ROUND"). The counter below is what the gate reads.
+        const suppressed = name === 'Enter' && el.closest('#pad') !== null &&
+                           !AATouchInput.padSendsEnter(game.context());
+        // A suppressed press is held with no key: it shows, and sends nothing.
+        touchInput.press(owner(ev), suppressed ? null : name, el);
+        try { el.setPointerCapture(ev.pointerId); } catch (e) { /* not fatal */ }
+        if (suppressed) {
+          window.AA_PAD_ENTER_SUPPRESSED = (window.AA_PAD_ENTER_SUPPRESSED | 0) + 1;
+          console.log('[TOUCH] pad Enter suppressed while driving (Enter is CHAT in a round)');
+        }
+      };
+      const up = (ev) => { touchInput.release(owner(ev)); };
+      for (const el of touchEl.querySelectorAll('[data-aakey]')) {
+        el.addEventListener('pointerdown', down);
+        el.addEventListener('pointerup', up);
+        el.addEventListener('pointercancel', up);
+      }
+
+      // Armagetron_HTML5: VIEW switches first/third person. It is not a key but
+      // player 1's WEB_FIRST_PERSON action, through the same aa_web_pad() the
+      // gamepads use (bit 64, web/page/gamepad.js).
+      const viewEl = document.getElementById('tz-view');
+      if (viewEl) {
+        const pad = (bits) => { const f = Module['_aa_web_pad']; if (f) f(0, bits); };
+        // shown as held through touchInput (a press with no key), like every control
+        viewEl.addEventListener('pointerdown', (ev) => {
+          ev.preventDefault(); touchInput.press('view:' + ev.pointerId, null, viewEl); pad(64);
+          try { viewEl.setPointerCapture(ev.pointerId); } catch (e) { /* not fatal */ }
+        });
+        // the engine reads the bits once a frame, so a quick tap is held for 120 ms
+        const off = (ev) => { touchInput.release('view:' + ev.pointerId); setTimeout(() => pad(0), 120); };
+        viewEl.addEventListener('pointerup', off);
+        viewEl.addEventListener('pointercancel', off);
+      }
+
+      // ---- THE DRIVING PAD ------------------------------------------------
+      // While driving (portrait) the pad is two big halves and a brake bar
+      // (CSS "THE DRIVING PAD"). A finger's key follows where it IS, not where
+      // it landed: sliding from one half into the other releases the first
+      // turn and presses the second, so a thumb can rock instead of lifting.
+      // The keys are the cross's own (ArrowLeft/Right/Down); touchInput
+      // counts them, so two thumbs on one half hold it until both lift.
+      const dp = document.getElementById('drivepad');
+      const dpEls = { ArrowLeft: document.getElementById('dp-left'),
+                      ArrowRight: document.getElementById('dp-right'),
+                      ArrowDown: document.getElementById('dp-brake') };
+      const dpOwner = (ev) => 'dp:' + ev.pointerId;
+      const dpKeyAt = (ev) => AATouchInput.driveKeyAt(ev.clientX, ev.clientY,
+        dp.getBoundingClientRect(), dpEls.ArrowDown.getBoundingClientRect().top);
+      dp.addEventListener('pointerdown', (ev) => {
+        if (ev.target.closest('#dp-esc')) return;
+        ev.preventDefault();
+        try { dp.setPointerCapture(ev.pointerId); } catch (e) { /* not fatal */ }
+        const key = dpKeyAt(ev);
+        touchInput.press(dpOwner(ev), key, dpEls[key]);
+      });
+      dp.addEventListener('pointermove', (ev) => {
+        const was = touchInput.holds(dpOwner(ev));
+        if (!was) return;
+        const key = dpKeyAt(ev);
+        if (key === was) return;
+        touchInput.press(dpOwner(ev), key, dpEls[key]);   // lets go of `was` first
+        console.log('[TOUCH] slid from ' + was + ' to ' + key);
+      });
+      const dpLift = (ev) => { touchInput.release(dpOwner(ev)); };
+      dp.addEventListener('pointerup', dpLift);
+      dp.addEventListener('pointercancel', dpLift);
+      // Esc on the driving pad is an ordinary pad key (data-aakey="Escape",
+      // the generic handlers above): it reacts on press like every other
+      // button. It was a 500 ms long press at first, against accidental
+      // pauses; a short press doing nothing was more confusing than that.
+
+      // NO LONG-PRESS MENU ON THE TOUCH CONTROLS. Android turns a finger held
+      // still for about half a second into a context menu and cancels the
+      // touch (pointercancel). That cut the 500 ms Esc hold short, and would
+      // let go of a held brake bar or turn. The canvas already blocks it.
+      touchEl.addEventListener('contextmenu', (ev) => ev.preventDefault(), true);
+
+      // ---- PHONE FEEDBACK ROUND 2: which key does a tap on the screen mean?
+      //
+      // THE GAME ANSWERS: game.context() (web/page/game.js has the bits, the
+      // "driving" policy and why calling into the wasm from here is safe). A
+      // tap is Enter unless the player is driving; before main() and on any
+      // failure the answer is "not driving". When driving starts or stops,
+      // every held key is let go (touch-input.js says why that is a bug fix).
+      let lastCtx = -1;
+      const applyContext = (state) => {
+        const c = state.context;
+        const ctx = c.raw;
+        if (ctx === lastCtx) return;
+        const wasDriving = lastCtx >= 0 && AAGame.readContext(lastCtx).driving;
+        lastCtx = ctx;
+        const driving = c.driving;
+        if (driving !== wasDriving) touchInput.releaseAll('input context changed');
+        touchEl.classList.toggle('aa-driving', driving);
+        // One machine-readable line per transition, so the touch gate can
+        // assert the state the game was in rather than inferring it from a
+        // screenshot. It is per TRANSITION, not per poll: at 4 Hz for a whole
+        // round the latter would bury the transcript it is meant to explain.
+        console.log('[TOUCH] context ' + ctx +
+                    ' (menu ' + (c.menu ? 'yes' : 'no') +
+                    ', cycle ' + (c.cycle ? 'alive' : 'no') +
+                    ') -> ' + (driving ? 'STEERING' : 'TAP=ENTER'));
+      };
+      touchInput.subscribe(applyContext);
+
+      // ---- the tap-anywhere layer ---------------------------------------
+      //
+      // ON pointerup AND NOT ON pointerdown, and after a movement and time
+      // test, because "tap the screen" has to mean a tap. Enter is a
+      // destructive key in a menu -- it commits whatever row is selected --
+      // and a layer that fired on first contact would commit on a thumb
+      // brushing the glass while the player is reading. AATouchInput.notATap
+      // has the slop; anything longer or further is a drag and is ignored
+      // rather than treated as a press.
+      //
+      // THE CONTEXT IS RE-READ AT pointerup, not trusted from the tick. The
+      // tick only decides what is on screen; a round that ended between a
+      // finger landing and lifting must not send a turn.
+      const taps = new Map();
+      const tapzone = document.getElementById('tapzone');
+      tapzone.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();   // the same reason as `down` above; see it
+        taps.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, t: Date.now() });
+      });
+      const endTap = (ev, fire) => {
+        const t = taps.get(ev.pointerId);
+        if (!t) return;
+        taps.delete(ev.pointerId);
+        if (!fire) return;
+        const notTap = AATouchInput.notATap(t, ev.clientX, ev.clientY, Date.now());
+        if (notTap) {
+          console.log('[TOUCH] tap ignored (' + notTap + ')');
+          return;
+        }
+        // What the tap means: AATouchInput.tapMeans ("ENTER IS CHAT IN A ROUND").
+        switch (AATouchInput.tapMeans(game.context(), { onField: keyboard.onField(), gameboy })) {
+          case 'steering':
+            console.log('[TOUCH] tap ignored: the game is asking for steering');
+            return;
+          case 'keyboard':
+            keyboard.toggle('tap on the picture');
+            return;
+          case 'pad-chat':
+            console.log('[TOUCH] tap ignored: in a round, the pad opens chat');
+            return;
+          default: {
+            // A tap on a row of the game's own menus picks that row; anywhere else is Enter.
+            const cv = document.getElementById('canvas');
+            const tap = window.Module && Module['_aa_web_menu_tap'];
+            if (cv && tap) {
+              const r = cv.getBoundingClientRect();
+              const fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
+              if (fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1 && tap(fx, fy)) {
+                console.log('[TOUCH] menu row ' + fx.toFixed(2) + ',' + fy.toFixed(2));
+                return;
+              }
+            }
+            game.press('Enter');
+          }
+        }
+      };
+      tapzone.addEventListener('pointerup',     (ev) => endTap(ev, true));
+      tapzone.addEventListener('pointercancel', (ev) => endTap(ev, false));
+
+      // ---- orientation: NOTHING HAPPENS, and the switch is a button (M9) ---
+      //
+      // THE LAYOUT IS DECIDED WHEN THE GAME STARTS AND STAYS. A rotation after
+      // that changes nothing on this page: the backing store is the game's
+      // (read once at main()), the square's CSS side is the number sizeCanvas
+      // published rather than a live percentage, and html.aa-gameboy is never
+      // toggled after startGame(). A Game Boy held sideways is a Game Boy held
+      // sideways -- the pad is below the bottom edge until the phone is tilted
+      // back -- and that is the design the maintainer chose over a live
+      // re-layout (2026-09-08): "if I start in portrait I stay; if I tilt,
+      // just stay". What rotation still does is print one line, because the
+      // gates read it and a transcript cannot recover the event afterwards.
+      // More than one fires per rotation -- resize, then the media query.
+      //
+      // THE SWITCH IS #layoutbtn, in menus only: a reload with ?layout= set to
+      // the other layout, which in a menu costs a second or two and no round.
+      // WHAT USED TO BE HERE: M7's reload chip, offered on any orientation
+      // mismatch, and before it the M5 boot hold and the "turn your phone"
+      // prompt. None of them has a job now.
+      let mq = null;
+      try { mq = window.matchMedia('(orientation: portrait)'); } catch (e) { mq = null; }
+      const onOrientationChange = (why) => {
+        console.log('[TOUCH] orientation portrait=' + viewportIsPortrait() +
+                    ' (layout stays ' + (gameboy ? 'gameboy' : 'full') + ')' +
+                    ' via ' + why);
+      };
+      if (mq && mq.addEventListener) mq.addEventListener('change', () => onOrientationChange('media query'));
+      else if (mq && mq.addListener) mq.addListener(() => onOrientationChange('media query'));
+      window.addEventListener('resize', () => onOrientationChange('resize'));
+      window.addEventListener('orientationchange', () => onOrientationChange('orientationchange'));
+      const layoutBtn = document.getElementById('layoutbtn');
+      labelLayoutButton();
+      layoutBtn.addEventListener('click', () => {
+        const other = gameboy ? 'landscape' : 'portrait';
+        console.log('[TOUCH] layout switch -> ?layout=' + other + ' (reload)');
+        try {
+          const u = new URL(location.href);
+          u.searchParams.set('layout', other);
+          location.href = u.toString();
+        } catch (e) {
+          location.search = '?layout=' + other;
+        }
+      });
+    }
+
+    // ---- THE CONFIG THE PAGE WRITES INTO THE GAME ---------------------------
+    // The touch camera, cheap sparks, no keyboard hints and the wall cut, and
+    // their ?cam= / ?sparks= / ?wallcut= overrides: web/page/page-config.js,
+    // applied from onRuntimeInitialized below.
+
+    // ---- THE PHONE KEYBOARD, AND THE PAD'S "Chat" LABEL ---------------------
+    // The keyboard follows the highlighted text field each touch tick
+    // (web/page/phone-keyboard.js has how and why).
+    function setUpKeyboard() {
+      if (!keyboard) return;
+      touchInput.subscribe(keyboard.onState);
+      // THE PAD'S ENTER SAYS "Chat" when that is what it does
+      // (AATouchInput.enterOpensChat).
+      const padEnter = document.querySelector('#pad .pad-a');
+      let chatLabel = false;
+      touchInput.subscribe((state) => {
+        if (!game.started()) return;
+        const chat = AATouchInput.enterOpensChat(state);
+        if (chat !== chatLabel) {
+          chatLabel = chat;
+          padEnter.textContent = chat ? 'Chat' : 'Enter';
+          padEnter.setAttribute('aria-label', chat ? 'Chat' : 'Enter');
+          console.log('[KBD] pad Enter label: ' + padEnter.textContent);
+        }
+      });
+    }
+
+    // ---- LOOKING AROUND --------------------------------------------------
+    // A finger held on the game picture while driving (portrait) looks the way
+    // a desktop player's held glance key does: the left or right half looks
+    // left or right, the bottom quarter looks back, and letting go looks ahead.
+    // The legend under the pad says "hold picture: look" while driving.
+    // The page only reports which looks are held, as bits (1 left, 2 right,
+    // 4 back), through aa_web_look(); src/emscripten/eWebPage.cpp presses the
+    // game's own GLANCE_* actions from the game's frame loop. Leaving the
+    // driving state (a crash, a menu) lets go of everything, so a finger the
+    // page lost track of can't leave the camera looking sideways.
+    function setUpLookZone() {
+      if (!touchDecision.on) return;
+      const zone = document.getElementById('lookzone');
+      const fingers = new Map();   // pointerId -> bit
+      let sent = 0;
+      const bitAt = (x, y) => AATouchInput.lookBitAt(x, y, zone.getBoundingClientRect());
+      const send = () => {
+        let bits = 0;
+        for (const b of fingers.values()) bits |= b;
+        if (bits === sent) return;
+        sent = bits;
+        game.look(bits);
+      };
+      zone.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        try { zone.setPointerCapture(e.pointerId); } catch (err) {}
+        fingers.set(e.pointerId, bitAt(e.clientX, e.clientY));
+        send();
+      });
+      zone.addEventListener('pointermove', (e) => {
+        if (!fingers.has(e.pointerId)) return;
+        fingers.set(e.pointerId, bitAt(e.clientX, e.clientY));
+        send();
+      });
+      const lift = (e) => { fingers.delete(e.pointerId); send(); };
+      zone.addEventListener('pointerup', lift);
+      zone.addEventListener('pointercancel', lift);
+      touchInput.subscribe((state) => {
+        if (!state.context.driving && (fingers.size || sent)) {
+          fingers.clear();
+          send();
+        }
+      });
+    }
+
+    // Every touch surface has subscribed: one reading of the game every
+    // 100 ms from here on, and the first one now.
+    function startTouchTick() {
+      if (!touchInput) return;
+      setInterval(touchInput.tick, 100);
+      touchInput.tick();
+    }
+
+    // This load's default player name, from preRun; onRuntimeInitialized renames
+    // an old saved web_user to it.
+    let defaultName = null;
+    var Module = {
+      canvas: document.getElementById('canvas'),
+      // The game reads its data from the preloaded /data tree and writes user
+      // config to /persist (--userdatadir), which tDirectories turns into
+      // /persist/var/user.cfg -- the file st_LoadConfig reads FIRST and
+      // st_SaveConfig writes. Both are runtime switches the game already has,
+      // so no path patches are needed. --userconfigdir is read-only input
+      // (the preloaded /data/webdefaults/autoexec.cfg); nothing is ever
+      // written there. /persist is the IDBFS mount -- see preRun below.
+      arguments: ['--datadir','/data','--userdatadir','/persist',
+                  '--userconfigdir','/data/webdefaults'],
+
+      // ---- M4: /persist is IndexedDB-backed --------------------------------
+      //
+      // WHAT THIS DOES. Creates /persist (it is in NO --preload-file mapping,
+      // so it does not exist at boot; the game would otherwise create it
+      // lazily in MEMFS via tDirectories.cpp's mkdir_recurse on the first
+      // save), mounts IDBFS over it, and copies IndexedDB -> MEMFS before
+      // anything can read the path.
+      //
+      // WHY autoPersist AND NOT AN FS.syncfs CALL IN C++. With
+      // {autoPersist:true} libidbfs.js wraps the mount's node_ops.mknod so
+      // every node created under /persist gets a stream_ops.close hook that
+      // calls IDBFS.queuePersist, batched behind a setTimeout(0). The game
+      // saves through a std::ofstream whose destructor closes the fd, so the
+      // save IS the persist trigger. src/tools/tConfiguration.cpp needs no
+      // change at all, and nothing has to be added to ASYNCIFY_IMPORTS.
+      // (MEMFS has no separate node_ops.mkdir -- FS.mkdir goes through
+      // mknod too -- so /persist/var and everything in it inherits the
+      // instrumented ops. Verified in src/lib/libmemfs.js.)
+      //
+      // WHY THE RUN DEPENDENCY, WHICH IS THE ENTIRE POINT OF THIS BLOCK.
+      // FS.syncfs(true, cb) -- the populate -- is ASYNCHRONOUS, and measured
+      // here at 3-160 ms. If main() is allowed to start before that callback
+      // fires, st_LoadConfig reads an empty /persist, and then the first
+      // st_SaveConfig writes a fresh file over the top: saving keeps working,
+      // nothing is ever read back, and from inside the game the failure is
+      // indistinguishable from success. It is also intermittent, because it
+      // is a race against a few tens of milliseconds.
+      //
+      // addRunDependency is what makes that unrepresentable rather than
+      // merely avoided. Emscripten's run() calls preRun() and then awaits
+      // resolveRunDependencies() before it reaches initRuntime,
+      // onRuntimeInitialized -- which is where this page now calls main() --
+      // and callMain's own first assertion is `runDependencies == 0` ("cannot
+      // call main when async dependencies remain"), so a future edit that
+      // breaks this ordering aborts loudly instead of silently reading an
+      // empty filesystem.
+      //
+      // M5 REMOVED THE PLAY BUTTON AND THAT DOES NOT WEAKEN ANY OF THIS. The
+      // ordering guarantee above is a property of the run dependency, not of
+      // the click: it held before the button existed to be clicked and it
+      // holds now that main() is called from onRuntimeInitialized, because
+      // both are downstream of resolveRunDependencies().
+      //
+      // preRun MUST NOT become async for a different reason, still true: an
+      // `await` here would move callMain out of the runtime's own startup task
+      // and change the exact timing relationship between boot, callMain and
+      // SDL_OpenAudio that M3's transcripts measured, and nothing since
+      // re-establishes it.
+      //
+      // preRun MUST be an array: the file packager appends its own callback
+      // with Module['preRun'].push(...), which a bare function would break.
+      //
+      // FAILURE IS REPORTED, NOT SWALLOWED, AND STILL RELEASES THE
+      // DEPENDENCY. A private-mode browser with IndexedDB blocked would
+      // otherwise leave the page on "Loading..." for ever with no message.
+      // Losing persistence is bad; failing to start is worse.
+      //
+      // That promise has to be UNCONDITIONAL, which is what the try/catch and
+      // the `held` flag below are for, and an earlier version of this block
+      // got it wrong in a way worth naming. It registered the dependency
+      // AFTER the mkdir and mount, so a throw from either escaped preRun with
+      // no dependency held -- noisy, but not a hang. A synchronous throw out
+      // of FS.syncfs itself was the real hazard: by then the dependency IS
+      // held, nothing would ever release it, and the page sits on "Loading..."
+      // for ever -- exactly the outcome the paragraph above claims to have
+      // removed. `held` is set only once the dependency actually exists and is
+      // cleared by whichever path releases it, so double-release is
+      // impossible too (removeRunDependency asserts the id is still tracked,
+      // so a spurious second call would abort the runtime).
+      //
+      // A mkdir/mount throw now DEGRADES rather than escaping: the game
+      // starts with a plain in-memory /persist and no persistence. That is a
+      // deliberate choice, not an accident of where the catch landed -- the
+      // alternative is an unhandled rejection out of run(), which shell.html
+      // turns into a red banner over a page that never starts. It is not
+      // silent either: the [PERSIST] line says FAILED, and the M4 gate's
+      // check P2 ("two populate lines, both ok") fails on it.
+      //
+      // KNOWN AND ACCEPTED: /persist collects more than user.cfg. The same
+      // --userdatadir also holds var/ladderlog.txt and var/scorelog.txt
+      // (CONSOLE_LADDER_LOG is 1 in web/webdefaults/autoexec.cfg) and
+      // tPathScreenshot resolves under it. Those grow without bound and
+      // IndexedDB quota does not. Noted, not solved -- see docs.
+      preRun: [() => {
+        const FS = Module.FS, IDBFS = Module.IDBFS;
+        let held = false;
+        const release = () => { if (held) { held = false; Module.removeRunDependency('persist-populate'); } };
+        try {
+          FS.mkdir('/persist');
+          FS.mount(IDBFS, { autoPersist: true }, '/persist');
+          Module.addRunDependency('persist-populate');
+          held = true;
+          const t0 = performance.now();
+          FS.syncfs(true, (err) => {
+            const ms = Math.round(performance.now() - t0);
+            // One machine-readable line, because this is the fact every M4
+            // evidence run has to be able to assert on. `err` is null on
+            // success, including on the first ever visit when the object
+            // store is empty.
+            console.log('[PERSIST] populate ' + (err ? 'FAILED' : 'ok') +
+                        ' in ' + ms + 'ms' + (err ? ': ' + err : ''));
+            release();
+          });
+        } catch (e) {
+          // Same tag, so a checker counting "[PERSIST] populate" lines sees
+          // this one too and reports "not ok" rather than "missing".
+          console.log('[PERSIST] populate FAILED before it started: ' + e);
+          release();
+        }
+      },
+      // THE DEFAULT NAME. Emscripten's environment says USER=web_user, and the
+      // game reads getenv("USER") for the name a new player starts with -- so
+      // every browser player was "web_user". A saved name (user.cfg) still
+      // wins; this is only what a first visit starts from.
+      () => {
+        const name = AAPageConfig.defaultName();
+        try {
+          Module.ENV.USER = name;
+          Module.ENV.LOGNAME = name;
+          defaultName = name;
+          window.AA_DEFAULT_NAME = name;   // for the gates
+          console.log('[TEXT] default name ' + name);
+        } catch (e) { console.log('[TEXT] default name not set: ' + e); }
+      }],
+      // noInitialRun + an explicit callMain from onRuntimeInitialized, rather
+      // than letting the runtime auto-run. Two reasons, neither of them the
+      // one that used to be written here.
+      //
+      //   1. The page has work to do in the same task as the start: remove the
+      //      loading overlay, focus the canvas so the menu receives keys, and
+      //      arm the persistence backstop. run()'s auto-run path gives no hook
+      //      between initRuntime and callMain to do any of it.
+      //   2. Auto-run calls callMain(programArgs), and Module.arguments would
+      //      then be the array the runtime unshifts argv[0] onto in place. The
+      //      .slice() at the call site below is what keeps that from mutating
+      //      the page's own configuration.
+      //
+      // THE OLD REASON WAS WRONG AND IS WORTH NAMING SO IT DOES NOT COME BACK.
+      // It said a click was needed because "browsers require a user gesture
+      // before audio can start". Emscripten already handles that without one:
+      // $autoResumeAudioContext (libcore.js) registers one-shot keydown,
+      // mousedown and touchstart listeners on BOTH document and the canvas and
+      // resumes a suspended context, and libsdl.js wires it into
+      // SDL_OpenAudio. On a keyboard that is enough: the menus need Enter and
+      // the arrow keys, so the gesture arrives within seconds. On a phone it
+      // is NOT -- see web/page/audio.js, which is what resumes it there. M3's audio
+      // gate is the check on that claim, not this comment: its A11 asserts
+      // every AudioContext state seen in the measured window is 'running', and
+      // its A7c asserts the menus before round 1 are exactly silent.
+      noInitialRun: true,
+      // The bar and its words belong to web/page/loading.js (showLoading in
+      // THE START ORDER). Emscripten's own progress lines are not shown: its
+      // "Downloading data... (loaded/total)" covers only the .data package,
+      // with a gzipped Content-Length for a total, and "Preparing... (n/m)"
+      // counts run dependencies, not bytes. Anything else (an error) is shown
+      // as words. The bar is removed with the overlay when main() runs.
+      setStatus: (text) => {
+        if (!text || /^(Downloading data|Preparing|Running)\b/.test(text)) return;
+        statusEl.textContent = text;
+      },
+      print:    (text) => console.log(text),
+      printErr: (text) => console.error(text),
+      // Fires on the runtime's own abort() (assertion failures, OOM, a
+      // rejected instantiateWasm) -- see the comment above showFailure for
+      // why this alone is not enough to catch a missing .wasm/.data file.
+      onAbort:  (what) => showFailure(String(what)),
+      onRuntimeInitialized: () => {
+        // This line exists to make the preRun ordering above CHECKABLE rather
+        // than merely asserted. It is the exact moment main() can start, so a
+        // transcript in which it follows "[PERSIST] populate ok" is evidence
+        // that the populate completed first. Delete the run dependency and
+        // the two lines swap order deterministically -- which is how
+        // docs/evidence/m4-persist demonstrates that this check can fail.
+        console.log('[PERSIST] runtime initialized, starting the game');
+        // The preloaded /data tree exists from here on and not one moment
+        // earlier: the file packager appends ITS preRun callback after this
+        // page's, so a preRun hook cannot read /data at all. That is why the
+        // page's config is written here rather than in preRun.
+        AAPageConfig.apply(Module.FS, touchDecision.on, {
+          cam:     readNumberParam('[CAMERA]', 'cam', 0.15, 4),
+          sparks:  readNumberParam('[SPARKS]', 'sparks', 0, 1),
+          wallcut: readNumberParam('[WALLS]', 'wallcut', 0, 1),
+          connect: new URLSearchParams(location.search).get('connect'),
+          preset:  new URLSearchParams(location.search).get('preset'),
+          look:    new URLSearchParams(location.search).get('look'),
+          hints:   new URLSearchParams(location.search).get('hints'),
+          shell:   new URLSearchParams(location.search).get('shell'),
+        }, (line) => console.log(line));
+        AAPageConfig.applyRename(Module.FS,
+          defaultName || AAPageConfig.defaultName(), (line) => console.log(line));
+        // Armagetron_HTML5: our own menus over the game (web/page/shell-ui.js).
+        // The Solid look's print pass (web/page/film-fx.js); the shell turns it on or off.
+        window.AA_FILM = AAFilmFX.create(document.getElementById('canvas'),
+          { enabled: false, log: (line) => console.log(line) });
+        window.AA_SHELL = AAShellUI.create(Module);
+        let manual = false;
+        try {
+          manual = new URLSearchParams(location.search).get('autostart') === '0';
+        } catch (e) { /* a browser without URLSearchParams just autostarts */ }
+        if (manual) {
+          // Deliberately NOT spelled '[BOOT] autostart ...': gates match that
+          // string to find the moment main() ran, and a suppression line
+          // containing it as a substring made M4's P14 read the hold as the
+          // start. Measured -- it did.
+          console.log('[BOOT] main() HELD by ?autostart=0, waiting for AA_START()');
+        } else {
+          startGame();
+        }
+      }
+    };
+
+    // THE START. Called from onRuntimeInitialized above and from nowhere else;
+    // it is idempotent anyway, because callMain twice is an abort.
+    //
+    // [BOOT] autostart IS THE HARNESS'S SYNCHRONISATION POINT, and it replaces
+    // `click:#start`. Every gate in web/tools/*.steps used to drive the page by
+    // clicking the button and every committed transcript recorded a
+    // "[harness] click #start" line; with the button gone those scripts would
+    // certify a page that does not exist. They now wait for this line instead
+    // -- which is strictly better evidence, because it is printed by the PAGE
+    // at the moment main() is entered rather than by the driver at the moment
+    // it asked. It is printed BEFORE callMain, not after: callMain does not
+    // return until the first emscripten_sleep unwinds the stack, so a line
+    // after it would be timestamped a frame late and, on a build that hangs in
+    // static initialisation, never at all.
+    //
+    // ?autostart=0 IS A HARNESS HOOK AND NOTHING ELSE, and it exists because
+    // removing the button removed a state four M4 checks measure. Those checks
+    // are about the window between "the runtime is ready" and "main() has run":
+    // P5 asserts /persist is EMPTY before the game runs, P7 that the FIRST
+    // IndexedDB persist was the game's own and not the gate's sentinel write,
+    // P11 that boot 2 read back boot 1's user.cfg content hash rather than one
+    // boot 2 had already overwritten, and P14 that boot 2's payloads were read
+    // before boot 2 could have saved. With main() called from
+    // onRuntimeInitialized there is no such window, and all four fail
+    // structurally -- measured, not predicted: they did fail, on the first
+    // re-recording after the button came out.
+    //
+    // WHY A QUERY PARAMETER AND NOT A CONTROL PAGE. The alternative was a
+    // generated armagetronad-manualstart.html with the flag injected, in the
+    // style of docs/evidence/m5-startup's resolution pages. That would have put
+    // the M4 gate back to certifying a page that is not the one the Demo
+    // serves, which is precisely the failure mode this task exists to clean up.
+    // A query string keeps the gate on the shipped artefact, and it survives
+    // the `location.reload()` those gates do in the middle without the harness
+    // having to re-apply it.
+    //
+    // THE COST, STATED: a visitor who types ?autostart=0 gets a page that loads
+    // and then sits there. It is a demo, the parameter is not linked from
+    // anywhere, and window.AA_START() starts it. That is the whole surface.
+    function startGame() {
+      if (game.started()) return;
+      game.markStarted();             // also arms the backstop and every game.* call
+      relayoutBeforeMain();           // M9: the orientation held NOW, see sizeCanvas
+      if (touchDecision.on) labelLayoutButton();
+      overlayEl.remove();
+      Module.canvas.focus();          // so the menu receives key events
+      console.log('[BOOT] autostart: calling main');
+      // .slice() matters: callMain(args) unshifts argv[0] onto whatever
+      // array it's given, mutating it in place, so passing Module.arguments
+      // directly would grow that same array by one on every call.
+      // Calling callMain() with no argument is NOT the fix, despite
+      // looking like the obvious one: callMain's own default parameter is
+      // `args = []` (confirmed against the built armagetronad.js), not
+      // Module['arguments'] -- only the runtime's own internal auto-run
+      // path defaults to that (a separate `run(args = programArgs)`, which
+      // noInitialRun skips entirely). Calling callMain() bare would launch
+      // main() with none of --datadir/--userdatadir/--userconfigdir.
+      // A copy is both non-mutating and correct.
+      Module.callMain(Module.arguments.slice());
+    }
+    // Named on window so a harness can call it after ?autostart=0. Nothing in
+    // the shipped flow uses it.
+    window.AA_START = startGame;
+
+    // ---- THE START ORDER ------------------------------------------------------
+    // Everything above defines; this runs it, top to bottom, while the page is
+    // parsed -- before armagetronad.js is fetched, so before main().
+    keepTheDrawingBuffer();          // before SDL makes its WebGL context
+    announceTouch();                 // the [TOUCH] enabled= line, for the gates too
+    createTouchModules();            // touchInput, keyboard (a phone only)
+    applyLayoutDecision('at parse'); // the layout BEFORE the size: the size reads it
+    sizeCanvas('at load');           // the first paint's shape (again before main())
+    setUpTouchControls();            // pad, driving pad, tap layer, layout switch
+    setUpKeyboard();                 // the phone keyboard and the pad's Chat label
+    setUpLookZone();                 // looking around
+    startTouchTick();                // after every surface above has subscribed
+    for (const type of AAAudio.GESTURES) {   // sound on a phone (web/page/audio.js)
+      window.addEventListener(type, AAAudio.resumer({
+        context: () => (typeof SDL !== 'undefined' && SDL.audioContext) || null,
+        log: (line) => console.log(line),
+        resumed: () => { const n = window.AA_AUDIO_RESUMED | 0; window.AA_AUDIO_RESUMED = n + 1; return n; },
+      }), { capture: true, passive: true });
+    }
+    {                                // hidden or closed: leave the server, save (page-lifecycle.js)
+      const lifecycle = AAPageLifecycle.create({
+        game, doc: document, log: (line) => console.log(line),
+        leaveAfterMs: (readNumberParam('[LEAVE]', 'leaveafter', 5, 3600) || 60) * 1000,
+        setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t),
+      });
+      document.addEventListener('visibilitychange', lifecycle.onVisibilityChange);
+      window.addEventListener('beforeunload', lifecycle.onBeforeUnload);
+    }
+    if (AAParams.flag(location.search, 'diag')) {   // ?diag=1 (web/page/diag.js)
+      AADiag.start({ el: document.getElementById('diag'), canvas: document.getElementById('canvas'),
+                     win: window, game, touch: touchDecision.on,
+                     cam: touchDecision.on ? AAPageConfig.CAMERA_TOUCH_FACTOR : 1,
+                     log: (line) => console.log(line) });
+    }
+    let installedApp = false;
+    try { installedApp = AAParams.flag(location.search, 'app'); } catch (e) { /* no URLSearchParams: no chip */ }
+    AAOffline.start({ nav: navigator, win: window, doc: document,   // the installed app's offline copy (web/page/offline.js)
+                      caches: window.caches, log: (line) => console.log(line),
+                      app: installedApp,
+                      onUpdateReady: AAOffline.chip({ el: document.getElementById('updatechip'),
+                                                      win: window, context: () => game.context() }) });
+    AALoading.watch({ win: window, sizes: '@AA_SIZES@',   // the bar counts the downloads (web/page/loading.js);
+                      onProgress: showLoading });          // the sizes are stamped by web/tools/stamp-sizes.mjs
+
+  </script>
+
+  {{{ SCRIPT }}}
+
+</body>
+</html>

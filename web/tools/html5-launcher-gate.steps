@@ -1,0 +1,33 @@
+# Armagetron_HTML5: the launcher (web/launcher/play.html) starts a local deathmatch.
+#
+#   node web/tools/drive-browser.mjs --chrome <chromium> --out <dir> \
+#     --url 'http://localhost:8000/play.html' --script-file web/tools/html5-launcher-gate.steps
+#
+# Pass: the click opens armagetronad.html with ?preset=deathmatch&look=solid, the
+# preset and look are written, and the round runs. The camera shots show the stock
+# cycle up close in the Solid look.
+wait:1500
+shot:00-launcher
+click:button[data-mode=deathmatch]
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+eval:location.search
+until:1:5000:[PRESET] deathmatch written
+until:1:5000:[LOOK] solid
+wait:9000
+key:Enter
+wait:3000
+key:Escape
+wait:3000
+key:Enter
+wait:5000
+shot:01-round
+key:V
+wait:1500
+shot:02-camera-1
+key:V
+wait:1500
+shot:03-camera-2
+key:V
+wait:1500
+shot:04-camera-3

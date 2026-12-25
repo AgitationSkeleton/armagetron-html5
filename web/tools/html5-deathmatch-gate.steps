@@ -1,0 +1,39 @@
+# Armagetron_HTML5: a local respawn deathmatch in the Solid look.
+#
+#   python3 -m http.server 8000 --bind 127.0.0.1 --directory web/dist-m1 &
+#   node web/tools/drive-browser.mjs --chrome <chromium> --out <dir> \
+#     --url 'http://localhost:8000/armagetronad.html?preset=deathmatch' \
+#     --script-file web/tools/html5-deathmatch-gate.steps
+#
+# A fresh profile goes language menu -> first setup -> welcome -> the first
+# local round, which uses the SP_* settings the preset wrote: freestyle against
+# 4 AIs with RESPAWN_TIME 2 and RESPAWN_MATCH 1. Pass: cycles die (DEATH_* in
+# the ladder log) and the round goes on (no ROUND_WINNER) for the whole run.
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+until:1:5000:[PRESET] deathmatch written
+wait:9000
+key:Enter
+wait:3000
+key:Escape
+wait:3000
+key:Enter
+wait:4000
+shot:01-round-start
+wait:3000
+key:Left
+wait:1500
+key:Right
+wait:2500
+shot:02-driving
+key:Left
+wait:2000
+key:Left
+wait:3000
+shot:03-driving-turns
+wait:8000
+shot:04-after-12s
+wait:15000
+shot:05-after-30s
+wait:15000
+shot:06-after-45s

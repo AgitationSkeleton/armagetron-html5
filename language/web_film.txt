@@ -1,0 +1,23 @@
+# Armagetron_HTML5: the film look's wording, copied from the Vio's Arcade server's
+# language/english_base.txt. Loaded when SOLID_RENDER turns on (src/engine/eDisplay.cpp);
+# web_stock.txt puts the stock wording back.
+
+language British English
+silence_player_text		Silence \1
+team_ai		Programs
+player_lose_suicide		\1 committed self de-resolution and lost \2 points.\n
+player_free_suicide		\1 committed self de-resolution.\n
+player_win_frag		\1 derezzed \3 for \2 points.\n
+player_free_frag		\1 derezzed \2.\n
+player_teamkill		\1 derezzed teammate \2! Boo! No points for that!\n
+player_lose_frag		\1 lost \2 point.\n
+
+language American English
+silence_player_text		Silence \1
+team_ai		Programs
+player_lose_suicide		\1 committed self de-resolution and lost \2 points.\n
+player_free_suicide		\1 committed self de-resolution.\n
+player_win_frag		\1 derezzed \3 for \2 points.\n
+player_free_frag		\1 derezzed \2.\n
+player_teamkill		\1 derezzed teammate \2! Boo! No points for that!\n
+player_lose_frag		\1 lost \2 point.\n

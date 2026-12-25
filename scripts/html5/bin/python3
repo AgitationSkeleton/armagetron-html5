@@ -1,0 +1,6 @@
+#!/bin/sh
+# python3 for Git Bash builds: the devkitPro MSYS python lacks expat (xml.sax).
+# Finds emsdk's Python from this file's location, because some build steps run with a reduced environment.
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+for p in "$root"/deps/emsdk/python/*/python.exe; do exec "$p" "$@"; done
+echo "python3 shim: no emsdk python under $root/deps/emsdk/python" >&2; exit 127

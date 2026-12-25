@@ -1,0 +1,28 @@
+# Armagetron_HTML5 phase 0: join a real server through the relay with ?connect=.
+#
+#   python3 -m http.server 8000 --bind 127.0.0.1 --directory web/dist-m1 &
+#   (cd bridge && node relay.mjs --port 8010) &
+#   node web/tools/drive-browser.mjs --chrome <chromium> --out <dir> \
+#     --url 'http://localhost:8000/armagetronad.html?bridge=ws://127.0.0.1:8010&connect=play.viosarcade.xyz:4534' \
+#     --script-file web/tools/html5-connect-gate.steps
+#
+# A fresh profile shows the language menu, first setup and a welcome message
+# before the main menu. With ?connect= the welcome message and tutorial round
+# are skipped, and the join fires when the main menu first opens.
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+wait:9000
+shot:01-language-menu
+key:Enter
+wait:3000
+shot:02-first-setup
+key:Escape
+wait:3000
+shot:03-after-setup
+until:1:30000:Joining
+wait:5000
+shot:05-joining-5s
+wait:10000
+shot:06-joining-15s
+wait:15000
+shot:07-joining-30s

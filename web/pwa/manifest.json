@@ -1,0 +1,19 @@
+{
+  "id": "armagetronad.html?app=1",
+  "name": "Armagetron_HTML5",
+  "short_name": "Armagetron_HTML5",
+  "description": "Armagetron Advanced in your browser: light cycles, deathmatch, split screen and online. Plays offline once installed.",
+  "start_url": "armagetronad.html?app=1",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "landscape",
+  "categories": ["games"],
+  "background_color": "#111111",
+  "theme_color": "#111111",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

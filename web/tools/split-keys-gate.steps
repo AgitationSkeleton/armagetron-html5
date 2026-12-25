@@ -1,0 +1,14 @@
+# Armagetron_HTML5: the split-screen menu's key assignment reaches the game.
+# Pass: the last eval says PASS. user.cfg holds SDL 2 key numbers: 1104 is the
+# left arrow (player 1), 1116 numpad 4 (player 2); A (97), J (106) and Space (32)
+# are unbound, since nobody picked WASD or IJKL.
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+eval:localStorage.setItem('h5.split',JSON.stringify({n:2,p:[{keys:'arrows',pad:1},{keys:'numpad',pad:0}]}));'ok'
+wait:5000
+click:#h5shell button[data-act=split]
+wait:800
+click:#h5shell button[data-act=split-start]
+until:1:5000:[SPLIT] 2 players
+wait:4000
+eval:(function(){var t=FS.readFile('/persist/var/user.cfg',{encoding:'utf8'});var has=function(re){return re.test(t)};var ok=has(/KEYBOARD\s+1104\s+PLAYER_BIND\s+CYCLE_TURN_LEFT\s+1/)&&has(/KEYBOARD\s+1116\s+PLAYER_BIND\s+CYCLE_TURN_LEFT\s+2/)&&!has(/KEYBOARD\s+(97|106|32)\s/);return ok?'PASS':'FAIL'})()

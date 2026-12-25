@@ -1,0 +1,20 @@
+{
+  "name": "armagetron-html5-android",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Armagetron_HTML5 as an Android app (Capacitor): the web client, its files inside the app.",
+  "license": "GPL-2.0-or-later",
+  "scripts": {
+    "sync": "node ../tools/stage-web.mjs && cap sync android",
+    "build": "node ../tools/build-android.mjs",
+    "open": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.5.3",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.5.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.5.3"
+  }
+}

@@ -1,0 +1,30 @@
+# Armagetron_HTML5: a local game over the Wi-Fi with NO relay (the apps' window.AALanUdp).
+#
+#   node web/tools/drive-browser.mjs --chrome <chromium> --out <dir> \
+#     --url 'http://localhost:8000/armagetronad.html?nobridge=1' --script-file web/tools/lan-udp-gate.steps
+#
+# A browser has no UDP, so both games get a stand-in AALanUdp with the apps' API
+# (app/desktop/lan-udp.js, LocalUdp.java) that carries "datagrams" over a
+# BroadcastChannel: 10.0.0.1 hosts in an iframe, this tab (10.0.0.2) scans, finds
+# it, joins and plays. Pass: the list shows the game at 10.0.0.1, this tab
+# reaches state 3, and the host counts two humans.
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+eval:HTMLCanvasElement.prototype.requestPointerLock=function(){};localStorage.setItem('h5.name','Joiner');var f=document.createElement('iframe');f.src=location.href;f.style.cssText='position:fixed;right:0;bottom:0;width:480px;height:360px;z-index:99;border:2px solid #f0f';document.body.appendChild(f);window.__hostFrame=f;'opened'
+wait:30000
+eval:window.__host=__hostFrame.contentWindow;window.__fake="(function(ip){var bc=new BroadcastChannel('fakeudp'),me={host:false,name:'',port:0,ls:[]};var fire=function(e,a,b){me.ls.forEach(function(f){f(e,a,b)})};bc.onmessage=function(e){var m=e.data;if(m.to!==ip&&m.to!=='*')return;if(m.t==='q'&&me.host)bc.postMessage({t:'a',to:m.from,info:{ip:ip,port:4534,name:me.name,players:1}});if(m.t==='a')fire('found',JSON.stringify(m.info));if(m.t==='d'&&me.port&&m.toPort===me.port)fire('data',m.from+':'+m.fromPort,m.b64)};window.AALanUdp={available:function(){return true},onEvent:function(f){me.ls.push(f)},host:function(n){me.host=true;me.name=n;me.port=4534;setTimeout(function(){fire('listening','4534',ip)},10)},scan:function(){bc.postMessage({t:'q',to:'*',from:ip});setTimeout(function(){fire('scandone')},800)},join:function(){me.port=50000;setTimeout(function(){fire('ready')},10)},send:function(t,p,b){bc.postMessage({t:'d',to:t,toPort:+p,from:ip,fromPort:me.port,b64:b})},players:function(){},stop:function(){me.host=false;me.port=0}};window.AALanUdp.onEvent(AALan.udp);return 'fake udp '+ip})";eval(__fake)('10.0.0.2')+' / '+__host.eval(__fake)('10.0.0.1')
+eval:__host.HTMLCanvasElement.prototype.requestPointerLock=function(){};__host.document.querySelector('#h5shell button[data-act=local]').click();__host.document.getElementById('h5lan-name').value='Sofa Game';'local'
+wait:1500
+eval:__host.document.querySelector('#h5shell button[data-act=lan-host]').click();'hosting'
+wait:8000
+eval:JSON.stringify({st:__host.AA_SHELL.state(),mode:__host.AALan.mode(),kind:__host.AALan.kind(),info:__host.AALan.udpInfo()})
+click:#h5shell button[data-act=local]
+wait:5000
+shot:01-local
+eval:(document.querySelector('#h5lan-list button')||{}).textContent||'no game listed'
+eval:document.querySelector('#h5lan-list button').click();'join'
+until:1:20000:[SHELL] joining p2p-host
+wait:15000
+eval:JSON.stringify({me:AALan.stats(),host:__host.AALan.stats()})
+eval:JSON.stringify({st:AA_SHELL.state(),humans:__host.Module._aa_web_player_count()})
+shot:02-joined

@@ -1,0 +1,8 @@
+{
+  "appId": "xyz.viosarcade.armagetronhtml5",
+  "appName": "Armagetron_HTML5",
+  "webDir": "../build/web",
+  "android": {
+    "backgroundColor": "#111111"
+  }
+}

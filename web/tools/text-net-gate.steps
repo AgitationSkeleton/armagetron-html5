@@ -1,0 +1,88 @@
+# The phone keyboard against a real server (web/tools/run-text-net-gate.sh).
+# A phone joins under its web_NNNN default name and plays a round. While its
+# cycle is alive the pad's Enter is inert and labelled "Enter" (Enter is the
+# chat key, and the pad suppresses it while driving); after the crash it says
+# "Chat". A real touch tap on it opens the game's own chat line and the
+# keyboard's hidden field. Putting the keyboard away closes the chat line
+# unsent: a tap on the picture, then a fold (simulated: visualViewport shrinks
+# and grows back). Then a link is pasted and the keyboard's Enter sends it. The runner reads the server's ladder log.
+until:1:120000:[BOOT] autostart
+eval:(()=>{for(const t of ['keydown','keyup','keypress'])window.addEventListener(t,e=>{if(e.key==='Unidentified'){e.stopImmediatePropagation();e.preventDefault();}},true);return 'filter on'})()
+# 9 s, as in leave-hidden-gate: an Enter before the language menu is up
+# leaves first setup unfinished, and boot 2 then starts in a local round.
+wait:9000
+key:Enter
+wait:2500
+key:Escape
+until:2:30000:[PERSISTSAVE] menu-leave
+# SAVE AGAIN BEFORE THE RELOAD. The game clears FIRST_USE only after First
+# Setup has closed (gArmagetron.cpp), so the save as it closes still says
+# FIRST_USE 1, and boot 2 would be a first run again whenever the unload-time
+# save lost the race with the reload. (Dismissing the welcome message to get a
+# third menu save was tried: its own key-up sometimes dismisses it first.)
+wait:2000
+eval:(()=>{Module._aa_web_save_config();return 'saved after first setup'})()
+wait:3000
+eval:location.reload()
+until:2:90000:[PERSIST] populate ok
+until:2:120000:[BOOT] autostart
+eval:(()=>{for(const t of ['keydown','keyup','keypress'])window.addEventListener(t,e=>{if(e.key==='Unidentified'){e.stopImmediatePropagation();e.preventDefault();}},true);return 'filter on'})()
+wait:6000
+key:Enter
+wait:2500
+key:Enter
+wait:3500
+key:Down:3
+wait:1500
+key:Enter
+wait:3000
+key:Enter
+wait:12000
+eval:'connected='+Module._aa_web_connected()
+eval:(()=>{window.__openChat=(tag)=>{const b=document.querySelector('#pad .pad-a');let done=false,last=0;const press=()=>{const r=b.getBoundingClientRect();const o={bubbles:true,cancelable:true,pointerId:51,isPrimary:true,pointerType:'touch',clientX:r.left+r.width/2,clientY:r.top+r.height/2};b.dispatchEvent(new PointerEvent('pointerdown',o));b.dispatchEvent(new PointerEvent('pointerup',o));};const iv=setInterval(()=>{if(done)return;if(Module._aa_web_chat_open()===1){done=true;clearInterval(iv);console.log('[NETGATE] '+tag);return;}if(b.textContent==='Chat'&&b.getBoundingClientRect().height>0&&Date.now()-last>1500){last=Date.now();press();}},150);return 'opening chat: '+tag};window.__whenChat=(tag)=>{const b=document.querySelector('#pad .pad-a');let done=false;const iv=setInterval(()=>{if(done)return;if(b.textContent==='Chat'&&b.getBoundingClientRect().height>0){done=true;clearInterval(iv);console.log('[NETGATE] '+tag);}},100);return 'waiting for a visible Chat: '+tag};return 'helper'})()
+eval:(()=>{const t=document.getElementById('touch');let seen=false;new MutationObserver(()=>{if(!seen&&t.classList.contains('aa-driving')){seen=true;console.log('[ALIVE] driving');}else if(seen===true&&!t.classList.contains('aa-driving')){seen='dead';console.log('[ALIVE] crashed');}}).observe(t,{attributes:true,attributeFilter:['class']});return 'armed'})()
+until:1:90000:[ALIVE] driving
+wait:300
+eval:'driving-label='+document.querySelector('#pad .pad-a').textContent
+until:1:90000:[ALIVE] crashed
+wait:600
+eval:'crashed-label='+document.querySelector('#pad .pad-a').textContent
+shot:chat-label
+tap:#tapzone
+wait:800
+eval:'picture-tap-chat='+(AA_GAME.context().menu?1:0)+','+(document.activeElement.id==='aa-ime'?1:0)
+eval:__openChat('chat-ready-first')
+until:1:120000:[NETGATE] chat-ready-first
+wait:800
+eval:'after-tap-keyboard='+(document.activeElement.id==='aa-ime'?1:0)
+tap:#tapzone
+wait:800
+eval:'picture-tap-closes-chat='+(document.activeElement.id==='aa-ime'?1:0)+','+(AA_GAME.context().menu?1:0)
+eval:__openChat('chat-ready-fold')
+until:1:120000:[NETGATE] chat-ready-fold
+wait:1000
+eval:'reopened-keyboard='+(document.activeElement.id==='aa-ime'?1:0)
+eval:(()=>{window.__openBeforeFold=AA_GAME.context().menu?1:0;const vv=window.visualViewport;const full=window.innerHeight;let h=full*0.5;Object.defineProperty(vv,'height',{configurable:true,get:()=>h});vv.dispatchEvent(new Event('resize'));h=full;vv.dispatchEvent(new Event('resize'));delete vv.height;return 'keyboard folded'})()
+wait:1000
+eval:'fold-closes-chat='+window.__openBeforeFold+','+(document.activeElement.id==='aa-ime'?1:0)+','+(AA_GAME.context().menu?1:0)
+eval:__openChat('chat-ready-send')
+until:1:120000:[NETGATE] chat-ready-send
+wait:1000
+eval:(()=>{const i=document.getElementById('aa-ime');i.value=' Play it on your phone: https://escapedcat.github.io/armagetronad-web/';i.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste'}));return 'pasted'})()
+wait:400
+shot:chat-typing
+eval:(()=>{document.getElementById('aa-ime').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true,cancelable:true}));return 'sent'})()
+wait:2500
+eval:'after-send-keyboard='+(document.activeElement.id==='aa-ime'?1:0)
+shot:chat-sent
+# AN EMPTY LINE IS NOT SENT: once the pad says Chat again (a new round may
+# have started; then that is after the next crash), open the chat line and
+# press the keyboard's Enter with nothing typed. The runner counts the
+# server's CHAT lines (one).
+eval:__openChat('chat-ready-again')
+until:1:120000:[NETGATE] chat-ready-again
+wait:1200
+eval:'empty-test-keyboard='+(document.activeElement.id==='aa-ime'?1:0)
+eval:(()=>{document.getElementById('aa-ime').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true,cancelable:true}));return 'empty enter'})()
+wait:2500
+eval:'after-empty-enter-menu='+(AA_GAME.context().menu?1:0)

@@ -1,0 +1,8 @@
+# Armagetron_HTML5: phones always play sideways.
+#   --mobile 412,915,2  (upright): turn=true, gameboy=false
+#   --mobile 915,412,2  (sideways): turn=false, gameboy=false, no layout button
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+wait:4000
+eval:JSON.stringify({turn:document.documentElement.classList.contains('aa-turn'),gameboy:!!window.AA_GAMEBOY,layoutbtn:getComputedStyle(document.getElementById('layoutbtn')).display,orient:!!document.getElementById('h5orient')})
+shot:00

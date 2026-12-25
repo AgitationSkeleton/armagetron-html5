@@ -1,0 +1,32 @@
+# Armagetron_HTML5: a Wi-Fi local game, hosted in one tab and joined from another.
+#
+#   node bridge/relay.mjs --port 8010 &          (the lobby is on the relay)
+#   node web/tools/drive-browser.mjs --chrome <chromium> --out <dir> \
+#     --url 'http://localhost:8000/armagetronad.html?bridge=ws://127.0.0.1:8010' \
+#     --script-file web/tools/lan-gate.steps
+#
+# This tab puts a second game in an iframe (same origin, so it can be driven from
+# here; a popup would be blocked), which hosts. Pass: the host is in its game with a room code; this tab
+# lists the game, links ("[LAN] linked to"), joins (state 3), and the host then
+# counts one linked player and two humans in its game.
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+eval:HTMLCanvasElement.prototype.requestPointerLock=function(){};localStorage.setItem('h5.name','Joiner');var f=document.createElement('iframe');f.src=location.href;f.style.cssText='position:fixed;right:0;bottom:0;width:480px;height:360px;z-index:99;border:2px solid #f0f';document.body.appendChild(f);window.__hostFrame=f;'opened'
+wait:30000
+eval:window.__host=__hostFrame.contentWindow;'host'
+eval:JSON.stringify({vis:__host.document.visibilityState,st:__host.AA_SHELL&&__host.AA_SHELL.state()})
+eval:__host.HTMLCanvasElement.prototype.requestPointerLock=function(){};__host.document.querySelector('#h5shell button[data-act=local]').click();__host.document.getElementById('h5lan-name').value='Host Game';'local'
+wait:1500
+eval:__host.document.querySelector('#h5shell button[data-act=lan-host]').click();'hosting'
+wait:10000
+eval:JSON.stringify({st:__host.AA_SHELL.state(),mode:__host.AALan.mode(),code:__host.AALan.code(),status:__host.document.getElementById('h5lanstatus').textContent})
+click:#h5shell button[data-act=local]
+wait:6000
+shot:01-local
+eval:(document.querySelector('#h5lan-list button')||{}).textContent||'no game listed'
+eval:document.querySelector('#h5lan-list button').click();'join'
+until:1:20000:[LAN] linked to
+wait:15000
+eval:JSON.stringify({me:AALan.stats(),host:__host.AALan.stats()})
+eval:JSON.stringify({st:AA_SHELL.state(),hostPeers:__host.AALan.peerCount(),humans:__host.Module._aa_web_player_count()})
+shot:02-joined

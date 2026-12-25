@@ -1,0 +1,209 @@
+# Releases: on a version tag (v1.2.3) the web client is built once, then
+#   - the desktop app (app/desktop, Electron): Windows installer + portable zip, macOS dmg + zip,
+#     Linux AppImage + deb;
+#   - the Android app (app/mobile, Capacitor): an .apk, signed with the release key when the
+#     repository has it;
+# and they go up on a GitHub release whose notes are release-notes.md followed by how to install.
+#
+# Secrets (repository settings, optional): ARMAGETRON_KEYSTORE_BASE64, ARMAGETRON_KEYSTORE_PASSWORD,
+# ARMAGETRON_KEY_ALIAS, ARMAGETRON_KEY_PASSWORD. Without them the APK is a debug build.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to (re)build, e.g. v0.3.0'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  AA_EMSDK_VERSION: '6.0.8'
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        run: |
+          t="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=$t" >> "$GITHUB_OUTPUT"
+          echo "version=${t#v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.v.outputs.tag }}
+      - name: Restore emsdk
+        id: emsdk-cache
+        uses: actions/cache@v4
+        with:
+          path: deps/emsdk
+          key: emsdk-${{ env.AA_EMSDK_VERSION }}-${{ runner.os }}-v1
+      - name: Install emsdk
+        if: steps.emsdk-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git deps/emsdk
+          cd deps/emsdk
+          ./emsdk install "$AA_EMSDK_VERSION"
+          ./emsdk activate "$AA_EMSDK_VERSION"
+      - name: Restore libxml2
+        id: libxml2-cache
+        uses: actions/cache@v4
+        with:
+          path: deps/build/libxml2-install
+          key: libxml2-${{ hashFiles('deps/build-libxml2.sh') }}-emsdk-${{ env.AA_EMSDK_VERSION }}-${{ runner.os }}-v1
+      - name: Build libxml2
+        if: steps.libxml2-cache.outputs.cache-hit != 'true'
+        run: |
+          source deps/emsdk/emsdk_env.sh >/dev/null 2>&1
+          bash deps/build-libxml2.sh
+      - name: Build the web client
+        run: |
+          git ls-files '*.sh' | xargs chmod +x
+          source deps/emsdk/emsdk_env.sh >/dev/null 2>&1
+          make -f web/Makefile client -j"$(nproc)"
+          ls -l web/dist-m1/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: web/dist-m1/
+          retention-days: 3
+      - name: A draft release with the notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          t="${{ steps.v.outputs.tag }}"; v="${{ steps.v.outputs.version }}"
+          {
+            if [ -f release-notes.md ]; then cat release-notes.md; echo; fi
+            echo "## Installing"
+            echo
+            echo "The same game as the website, https://tron.viosarcade.xyz, at this version."
+            echo
+            echo "- **Windows 10 / 11:** \`Armagetron_HTML5-$v-win-x64.exe\` installs it, or unzip \`Armagetron_HTML5-$v-win-x64.zip\` and run Armagetron_HTML5.exe. Windows may warn that it does not know the publisher: More info, Run anyway."
+            echo "- **macOS:** the .dmg (or the .zip). The first time, right-click the app and choose Open."
+            echo "- **Linux:** the .AppImage (make it executable and run it) or the .deb."
+            echo "- **Android:** open the .apk on the phone to install it, letting your browser install apps if asked."
+            echo "- **iPhone and iPad:** open the website in Safari, then Share, Add to Home Screen."
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$t" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Armagetron_HTML5 $v" --notes-file "$RUNNER_TEMP/notes.md" \
+            || gh release edit "$t" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
+
+  desktop:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.web.outputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: web/dist-m1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Stage the game
+        run: node app/tools/stage-web.mjs
+      - run: npm ci --no-audit --no-fund
+        working-directory: app/desktop
+      - run: npm version "${{ needs.web.outputs.version }}" --no-git-tag-version --allow-same-version
+        working-directory: app/desktop
+      - name: Build
+        shell: bash
+        working-directory: app/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          case "$RUNNER_OS" in Windows) p=--win ;; macOS) p=--mac ;; *) p=--linux ;; esac
+          node "$(node -p "require.resolve('electron-builder/cli.js')")" --config electron-builder.js "$p" --publish never
+          ls -l ../dist/desktop
+      - name: Into the release
+        shell: bash
+        working-directory: app/dist/desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          files=(*.exe *.zip *.dmg *.AppImage *.deb)
+          [ ${#files[@]} -gt 0 ] || { echo "::error::nothing was built"; exit 1; }
+          gh release upload "${{ needs.web.outputs.tag }}" --repo "$GITHUB_REPOSITORY" "${files[@]}" --clobber
+
+  android:
+    needs: web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.web.outputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: web/dist-m1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+        working-directory: app/mobile
+      - name: Build the APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ARMAGETRON_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ARMAGETRON_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ARMAGETRON_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ARMAGETRON_KEY_PASSWORD }}
+        run: |
+          chmod +x app/mobile/android/gradlew
+          v="${{ needs.web.outputs.version }}"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export ARMAGETRON_KEYSTORE="$RUNNER_TEMP/release.jks"
+            export ARMAGETRON_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD"
+            export ARMAGETRON_KEY_ALIAS="$KEY_ALIAS"
+            export ARMAGETRON_KEY_PASSWORD="$KEY_PASSWORD"
+            node app/tools/build-android.mjs --version="$v"
+            src=$(ls app/dist/android/*-android.apk | head -1)
+          else
+            echo "::warning::No signing secrets: publishing a debug build"
+            node app/tools/build-android.mjs --version="$v" --debug-only
+            src=$(ls app/dist/android/*-android-debug.apk | head -1)
+          fi
+          rm -f "$RUNNER_TEMP/release.jks"
+          cp "$src" "Armagetron_HTML5-$v-android.apk"
+      - name: Into the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ needs.web.outputs.tag }}" --repo "$GITHUB_REPOSITORY" "Armagetron_HTML5-${{ needs.web.outputs.version }}-android.apk" --clobber
+
+  publish:
+    needs: [web, desktop, android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every file is there
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          assets="$(gh release view "${{ needs.web.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          echo "$assets"
+          for want in 'win-x64\.exe$' 'win-x64\.zip$' '\.dmg$' '\.AppImage$' '\.deb$' 'android\.apk$'; do
+            echo "$assets" | grep -E -q -- "$want" || { echo "::error::the release has no file matching $want"; exit 1; }
+          done
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "${{ needs.web.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --draft=false --latest

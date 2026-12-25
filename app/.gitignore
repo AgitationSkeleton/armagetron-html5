@@ -1,0 +1,10 @@
+# Built and staged files (app/tools/stage-web.mjs, the builds)
+build/
+dist/
+node_modules/
+mobile/www/
+# Local signing settings: paths to a keystore kept outside the repository.
+# Never commit them, and never commit a keystore.
+signing.local.json
+*.jks
+*.keystore

@@ -1,0 +1,13 @@
+# Armagetron_HTML5: taps in the classic menus (run with --mobile 915,412,2).
+#
+# Pass: "[TOUCH] menu row" in the log and the Player Setup menu in 01.
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+wait:5000
+eval:document.querySelector('#h5shell button[data-act=engine]').click();'engine'
+wait:2500
+shot:00-classic
+eval:(function(z,c){var r=c.getBoundingClientRect(),x=r.left+.5*r.width,y=r.top+.253*r.height;z.dispatchEvent(new PointerEvent('pointerdown',{pointerId:7,clientX:x,clientY:y,bubbles:true,pointerType:'touch'}));setTimeout(function(){z.dispatchEvent(new PointerEvent('pointerup',{pointerId:7,clientX:x,clientY:y,bubbles:true,pointerType:'touch'}))},80);return 'tap'})(document.getElementById('tapzone'),document.getElementById('canvas'))
+until:1:5000:[TOUCH] menu row
+wait:1500
+shot:01-tapped

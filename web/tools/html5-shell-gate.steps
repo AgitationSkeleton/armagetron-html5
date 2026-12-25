@@ -1,0 +1,41 @@
+# Armagetron_HTML5: our own menus (web/page/shell-ui.js) carry into the game and back.
+#
+#   python3 -m http.server 8000 --bind 127.0.0.1 --directory web/dist-m1 &
+#   (cd bridge && node relay.mjs --port 8010) &
+#   node web/tools/drive-browser.mjs --chrome <chromium> --out <dir> \
+#     --url 'http://localhost:8000/armagetronad.html' --script-file web/tools/html5-shell-gate.steps
+#
+# A fresh profile: no language menu, no first setup, no welcome round. The page
+# reloads once to add the default ?bridge=. Pass: state goes 1 (menus) -> 2 (local
+# game) -> 1 after Leave -> 3 (online) after Vio's Arcade, and Esc in a game opens
+# our pause panel, not the game's menu.
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+wait:8000
+eval:JSON.stringify({search:location.search,state:window.AA_SHELL&&AA_SHELL.state(),screen:document.getElementById('h5shell').dataset.screen})
+shot:01-shell-main
+click:#h5shell button[data-act=deathmatch]
+until:1:20000:[SHELL] starting a local game
+wait:6000
+eval:JSON.stringify({state:AA_SHELL.state(),screen:document.getElementById('h5shell').dataset.screen})
+shot:02-in-local-game
+key:A
+wait:800
+key:D
+wait:2000
+key:Escape
+wait:1200
+eval:JSON.stringify({state:AA_SHELL.state(),screen:document.getElementById('h5shell').dataset.screen})
+shot:03-pause
+click:#h5shell button[data-act=leave]
+until:1:10000:[SHELL] leaving the game
+wait:4000
+eval:JSON.stringify({state:AA_SHELL.state(),screen:document.getElementById('h5shell').dataset.screen})
+shot:04-back-at-shell
+click:#h5shell button[data-act=vios]
+until:1:20000:[SHELL] joining
+wait:15000
+eval:JSON.stringify({state:AA_SHELL.state(),screen:document.getElementById('h5shell').dataset.screen})
+shot:05-online
+wait:10000
+shot:06-online-later

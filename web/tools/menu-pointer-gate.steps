@@ -1,0 +1,27 @@
+# Armagetron_HTML5: mouse and touch in the classic menus.
+#
+#   node web/tools/drive-browser.mjs --chrome <chromium> --out <dir> \
+#     --url 'http://localhost:8000/armagetronad.html' --script-file web/tools/menu-pointer-gate.steps
+#
+# Pass: in 01 the row under the pointer is highlighted; the click opens that
+# submenu (02, a different title); a click right of centre on Viewports steps it
+# to the next choice (02b); the right button goes back (03).
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+eval:HTMLCanvasElement.prototype.requestPointerLock=function(){};'ok'
+wait:5000
+click:#h5shell button[data-act=engine]
+wait:2500
+shot:00-classic
+eval:(function(c){var r=c.getBoundingClientRect();window.__pt=function(fx,fy,type,b){c.dispatchEvent(new MouseEvent(type,{clientX:r.left+fx*r.width,clientY:r.top+fy*r.height,button:b||0,buttons:type=='mousedown'?1:0,bubbles:true}))};__pt(.5,.253,'mousemove');return 'moved'})(document.getElementById('canvas'))
+wait:800
+shot:01-hover
+eval:__pt(.5,.253,'mousedown');__pt(.5,.253,'mouseup');'click'
+wait:1500
+shot:02-clicked
+eval:__pt(.75,.419,'mousemove');__pt(.75,.419,'mousedown');__pt(.75,.419,'mouseup');'step'
+wait:1200
+shot:02b-stepped
+eval:__pt(.5,.5,'mousedown',2);__pt(.5,.5,'mouseup',2);'right'
+wait:1500
+shot:03-back

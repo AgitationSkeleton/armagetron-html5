@@ -1,0 +1,65 @@
+# Armagetron_HTML5: minimap, mouse camera, M toggle, split screen, screensaver.
+#
+#   node web/tools/drive-browser.mjs --chrome <chromium> --out <dir> \
+#     --url 'http://localhost:8000/armagetronad.html' --script-file web/tools/html5-features-gate.steps
+#
+# Pass: "[CAM] first person" after a middle click and "[CAM] third person" after
+# another, "[CAM] distance" after the wheel, a map in the top right of 02 and none
+# in 03 (M), two views in 05, state 2 with the HUD off in 06 (screensaver), still
+# running after Space, the SCREENSAVER menu on Esc (07), and state 1 at the menus
+# after END SCREENSAVER (08).
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+eval:HTMLCanvasElement.prototype.requestPointerLock=function(){};localStorage.setItem('h5.map','tr');'ok'
+wait:6000
+click:#h5shell button[data-act=deathmatch]
+until:1:20000:[SHELL] starting a local game
+wait:6000
+shot:02-minimap
+eval:(function(c){c.dispatchEvent(new MouseEvent('mousedown',{button:1,buttons:4,bubbles:true}));c.dispatchEvent(new MouseEvent('mouseup',{button:1,bubbles:true}));return 'mid'})(document.getElementById('canvas'))
+until:1:5000:[CAM] first person
+wait:1500
+shot:02b-first-person
+eval:(function(c){c.dispatchEvent(new MouseEvent('mousedown',{button:1,buttons:4,bubbles:true}));c.dispatchEvent(new MouseEvent('mouseup',{button:1,bubbles:true}));return 'mid'})(document.getElementById('canvas'))
+until:1:5000:[CAM] third person
+eval:(function(c){for(var i=0;i<4;i++)c.dispatchEvent(new WheelEvent('wheel',{deltaY:120,bubbles:true,cancelable:true}));return 'wheel'})(document.getElementById('canvas'))
+until:1:5000:[CAM] distance
+wait:1500
+shot:02c-farther
+key:M
+wait:1500
+shot:03-map-off
+key:Escape
+wait:1000
+click:#h5shell button[data-act=leave]
+wait:4000
+eval:localStorage.setItem('h5.map','br');localStorage.removeItem('h5.split');'ok'
+click:#h5shell button[data-act=split]
+wait:1000
+shot:04-split-menu
+click:#h5shell button[data-act=split-start]
+until:1:5000:[SPLIT] 2 players
+wait:8000
+shot:05-split-two
+key:Escape
+wait:1000
+click:#h5shell button[data-act=leave]
+wait:4000
+click:#h5shell button[data-act=saver]
+wait:20000
+eval:JSON.stringify({state:AA_SHELL.state(),saver:AA_SHELL.saverOn(),screen:document.getElementById('h5shell').dataset.screen})
+shot:06-screensaver
+wait:25000
+eval:JSON.stringify({state:AA_SHELL.state(),saver:AA_SHELL.saverOn()})
+shot:06b-screensaver-later
+key:Space
+wait:3000
+eval:JSON.stringify({state:AA_SHELL.state(),saver:AA_SHELL.saverOn(),screen:document.getElementById('h5shell').dataset.screen})
+key:Escape
+wait:1500
+eval:JSON.stringify({saver:AA_SHELL.saverOn(),screen:document.getElementById('h5shell').dataset.screen,leave:document.querySelector('#h5shell button[data-act=leave]').textContent})
+shot:07-saver-menu
+click:#h5shell button[data-act=leave]
+wait:6000
+eval:JSON.stringify({state:AA_SHELL.state(),saver:AA_SHELL.saverOn(),screen:document.getElementById('h5shell').dataset.screen})
+shot:08-after-saver

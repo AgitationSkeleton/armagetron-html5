@@ -1,0 +1,23 @@
+# Armagetron_HTML5: the classic Multiplayer menu offers only the home server.
+#
+#   node web/tools/drive-browser.mjs --chrome <chromium> --out <dir> \
+#     --url 'http://localhost:8000/armagetronad.html' --script-file web/tools/classic-net-menu-gate.steps
+#
+# Pass: 03 shows "Vio's Arcade" and "Network Setup" only (no Custom Connect, Bookmarks,
+# Friends, Server Lists or Online Multiplayer); 04 (Enter on it) is joining that server.
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+eval:HTMLCanvasElement.prototype.requestPointerLock=function(){};'ok'
+wait:5000
+click:#h5shell button[data-act=engine]
+wait:2500
+shot:01-classic
+key:Enter
+wait:1500
+shot:02-play
+key:Enter
+wait:1500
+shot:03-multiplayer
+key:Enter
+wait:6000
+shot:04-joining

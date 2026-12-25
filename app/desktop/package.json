@@ -1,0 +1,24 @@
+{
+  "name": "armagetron-html5",
+  "productName": "Armagetron_HTML5",
+  "version": "0.3.0",
+  "description": "Armagetron_HTML5 for desktop: the web client in a window of its own, playing with no browser.",
+  "author": "Vio",
+  "license": "GPL-2.0-or-later",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never",
+    "dist:dir": "electron-builder --dir --publish never",
+    "test": "node --test test/policy.test.js test/lan-udp.test.js"
+  },
+  "devDependencies": {
+    "electron": "^38.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "allowScripts": {
+    "electron@38.8.6": true,
+    "electron-winstaller@5.4.0": true
+  }
+}

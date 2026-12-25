@@ -1,0 +1,189 @@
+*.DS_Store
+Armagetron Advanced Dedicated
+Armagetron Advanced.app
+/desktop/os-x/Info.plist
+/desktop/armagetronad.appdata.xml
+.gdbinit
+.cache
+.dirstamp
+*.gcda
+*.gcno
+*.profraw
+.lock.*
+docker/images/context
+docker/deploy/*.gpg
+docker/deploy/ssh
+batch/rcd_config
+batch/rcd_server
+batch/rcd_startstop
+batch/serverstarter
+*.digest.local
+./armagetronad-dedicated
+COPYING
+ChangeLog
+EclipseBuild
+/INSTALL
+/compile
+Makefile.in
+/aclocal.m4
+/autom4te.cache
+/config.h.in
+/config.sub
+/configure
+/depcomp
+/install-sh
+/ylwrap
+/missing
+/touch
+/version.m4
+./.changetag
+Makefile
+/config.h
+/config.log
+/config.status
+/config.guess
+/extrapaths
+/stamp-h1
+/universal_variable*
+batch/relocate
+batch/relocate.in
+batch/sysinstall
+config/Makefile
+config/aiplayers.cfg
+config/rc.config
+desktop/armagetronad-armagetronad.desktop
+language/languages.txt
+language/*.bak
+resource/included/
+resource/automatic/
+.deps
+src/armagetronad_main
+src/tTrueVersion.h
+src/tUniversalVariables.h
+src/tUniversalVariables.h.in
+.dummy.dep
+*.html
+html.m4
+*.dep
+aa_config.h.in
+/aa_config.h
+*.pb.cc
+*.pb.h
+*.layout
+*.depend
+.objs
+.objs_release
+desktop/armagetronad.protocol
+src/vParser.cpp
+src/protobuf/.dir
+/armagetronad
+/armagetronad-dedicated
+/var
+src/test/chat_prefix_test
+leak.log
+memprofile1.txt
+memprofile2.txt
+a.out.dSYM
+src/tFakeVersion.h
+config/settings_custom.cfg
+config/server_info.cfg
+src/armagetronad-serverquery
+./rubbish
+__pycache__
+/src/armagetronad_serverquery
+/src/armagetronad_main_master
+rubbish
+desktop/armagetronad-armagetronad-handler.desktop
+desktop/armagetronad-link.xml
+*.cbTemp
+/version.h
+*~
+*.pyc
+/src/.cproject
+/src/.project
+/src/.settings
+/src/chat_prefix_test
+/src/unit_tests
+
+autogen.sh
+*.o
+*.a
+*.dmg
+*.tar.gz
+*.zip
+src/macosx/build_bundle.sh
+desktop/armagetronad.desktop
+docker/build/setup_ci_test.sh
+docker/build/context/version.sh
+docker/deploy/targets.sh
+src/nTrueVersion.h
+.changetag
+fingerprint
+wget-log*
+.worktrees/
+# No trailing slashes: in a git worktree these are often symlinks to a shared
+# toolchain rather than real directories, and "foo/" does not match a symlink.
+deps/emsdk
+deps/build
+web/build-m0
+web/dist-m0
+web/build-m1
+web/dist-m1
+# M5 task 2's -fexceptions measurement builds a second, throwaway set of
+# client objects here so it cannot disturb web/build-m1. See
+# docs/evidence/m5-o2-assertions/measure-fexceptions-cost.sh.
+web/build-m1-noexc
+web/node_modules
+bridge/node_modules
+# Scratch space for planning/recon notes — never part of the port.
+.superpowers/
+# ...but the hand-written wasm Makefile is source, not autotools output
+# (line 37's bare "Makefile" rule would otherwise swallow it).
+!web/Makefile
+# Same problem, different rule: line 63's bare "*.html" is meant for the
+# generated docs under src/doc/ (html.m4 -> *.html), but it also matches this
+# hand-written shell page, which --shell-file needs as source, not output.
+!web/shell.html
+# And the site-root redirect the Pages deploy copies into the publish
+# directory (web/package.json's `deploy` script). Same line-63 `*.html`
+# problem as web/shell.html above: it is hand-written source, not generated
+# output, and it is the only reason https://escapedcat.github.io/armagetronad-web/
+# is not a 404 -- emcc names its page armagetronad.html.
+!web/index.html
+
+# live-gate.sh scratch runs; the kept evidence is committed alongside them
+docs/evidence/**/.runs/
+
+# The deployed relay's shared secret. Never commit it.
+bridge/.fly-token
+
+# Phone screen recordings used for diagnosis. Large, and personal: never commit.
+videos/
+
+# possible test build locations
+/build
+/builds
+
+# AI work and config directories
+/.vibe
+/.claude
+/.flow
+/ai_docs # put your personal markdown files in here
+/.memory # project specific memory markdown files for AIs, some agents will use this automatically
+
+# visual studio code things
+/.vscode
+/.devcontainer
+
+# code coverage artifacts
+/.coverage_available
+/coverage
+
+# Armagetron_HTML5
+node_modules/
+dist/
+*.log
+.env
+Thumbs.db
+# The launcher page is source, not generated (same *.html rule as above).
+!web/launcher/play.html

@@ -1,0 +1,22 @@
+# Armagetron_HTML5: the stock wording of the strings web_film.txt changes.
+# Loaded when SOLID_RENDER turns off (src/engine/eDisplay.cpp).
+
+language British English
+silence_player_text		Silenced \1
+team_ai		AI team
+player_lose_suicide		\1 committed suicide and lost \2 points.\n
+player_free_suicide		\1 committed suicide.\n
+player_win_frag		\1 core dumped \3 for \2 points.\n
+player_free_frag		\1 core dumped \2.\n
+player_teamkill		\1 core dumped teammate \2! Boo! No points for that!\n
+player_lose_frag		\1 lost \2 points since it caused a general protection fault.\n
+
+language American English
+silence_player_text		Silenced \1
+team_ai		AI team
+player_lose_suicide		\1 committed suicide and lost \2 points.\n
+player_free_suicide		\1 committed suicide.\n
+player_win_frag		\1 core dumped \3 for \2 points.\n
+player_free_frag		\1 core dumped \2.\n
+player_teamkill		\1 core dumped teammate \2! Boo! No points for that!\n
+player_lose_frag		\1 lost \2 points since it caused a general protection fault.\n

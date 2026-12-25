@@ -1,0 +1,69 @@
+# The offline gate: install the app's offline copy, switch the server off,
+# launch the app, play. Run by web/tools/run-offline-gate.sh, which starts
+# web/tools/serve-switchable.mjs (site on P, its switch on P+1) and opens
+# armagetronad.html?autostart=0 -- a plain browser tab -- as a phone.
+#
+# One browser run on purpose: drive-browser.mjs gives every run a fresh
+# profile, and the offline copy lives in the profile. Navigations are
+# location.href in an eval; the console transcript carries on across them, so
+# every `until:N` below counts [PWA] ready lines across all pages so far.
+# Hit counts and the first copy's name survive the navigations in
+# sessionStorage; `probe:` (web/tools/gate-probe.js, the __aa helpers) is
+# installed again after each one.
+# The [PWA] ready counts include the offline launch's: Chrome's register()
+# resolves offline too (its update check fails quietly).
+#
+# O1 a tab visit saves the copy      O2 a tab reload still uses the network
+# O3 the app online uses the copy    O4 the app offline boots and plays
+# O5 a newer build is saved as a waiting update; the running copy is kept
+# O7 the update chip: hidden before the game runs, shown in its menu, and
+#    a tap switches to the newer build and reloads the app into it
+# O6 the newer copy takes over and the older one is deleted. Reached by the
+#    chip's tap (O7); without it the browser waits until no window of the
+#    game is open, which web/test/sw.test.mjs pins (no skipWaiting otherwise).
+
+until:1:60000:[PWA] ready
+probe:
+eval:(async()=>{const name=await __aa.copyName();sessionStorage.setItem('first',name||'');const keys=await caches.keys();const n=name?(await (await caches.open(name)).keys()).length:0;console.log('[OFFGATE] O1 tab-visit-saves-the-offline-copy '+JSON.stringify({copy:name,keys,entries:n,PASS:!!name&&keys.includes(name)&&n===4}));return 'O1'})()
+eval:(async()=>{sessionStorage.setItem('h0',JSON.stringify(await __aa.hits()));location.href='armagetronad.html?autostart=0';return 'tab reload'})()
+until:2:60000:[PWA] ready
+probe:
+eval:(async()=>{const h1=await __aa.hits();sessionStorage.setItem('h1',JSON.stringify(h1));const more=__aa.fromNetwork(JSON.parse(sessionStorage.getItem('h0')),h1);console.log('[OFFGATE] O2 tab-reload-uses-the-network '+JSON.stringify({fromNetwork:more,PASS:more.length===4}));return 'O2'})()
+eval:(()=>{location.href='armagetronad.html?app=1&autostart=0';return 'app, online'})()
+until:3:60000:[PWA] ready
+probe:
+eval:(async()=>{const more=__aa.fromNetwork(JSON.parse(sessionStorage.getItem('h1')),await __aa.hits());const c=!!navigator.serviceWorker.controller;console.log('[OFFGATE] O3 app-online-uses-the-copy '+JSON.stringify({fromNetwork:more,controlled:c,PASS:more.length===0&&c}));return 'O3'})()
+eval:(async()=>{console.log('[OFFGATE-CTL] '+await __aa.serverSwitch('/down'));location.href='armagetronad.html?app=1';return 'app, offline'})()
+until:1:120000:[BOOT] autostart
+probe:
+eval:(()=>{for(const t of ['keydown','keyup','keypress'])window.addEventListener(t,e=>{if(e.key==='Unidentified'){e.stopImmediatePropagation();e.preventDefault();}},true);return 'headless key flood filtered'})()
+wait:9000
+key:Enter
+wait:2500
+key:Escape
+wait:2500
+key:Space
+eval:__aa.logWhen(async()=>window.AA_GAME&&AA_GAME.context().driving,'[OFFGATE-READY] driving')
+until:1:60000:[OFFGATE-READY] driving
+eval:(async()=>{const down=await fetch('offline-probe.txt').then(()=>false,()=>true);const banner=document.body.innerText.includes('Failed to load');const driving=!!(window.AA_GAME&&AA_GAME.context().driving);console.log('[OFFGATE] O4 app-offline-boots-and-plays '+JSON.stringify({serverDown:down,driving,banner,PASS:down&&driving&&!banner}));return 'O4'})()
+shot:offline-driving
+eval:(async()=>{console.log('[OFFGATE-CTL] '+await __aa.serverSwitch('/up?next=1'));location.href='armagetronad.html?app=1&autostart=0';return 'app, newer build out'})()
+until:5:60000:[PWA] ready
+probe:
+eval:__aa.logWhen(async()=>{const r=await navigator.serviceWorker.getRegistration();return r&&r.waiting&&r.waiting.state==='installed'},'[OFFGATE-READY] update waiting')
+until:1:60000:[OFFGATE-READY] update waiting
+eval:(async()=>{const old=sessionStorage.getItem('first');const nv=await __aa.copyName();const keys=await caches.keys();const r=await navigator.serviceWorker.getRegistration();const activeIsOld=!!r.active&&!!r.waiting&&r.active!==r.waiting;console.log('[OFFGATE] O5 newer-build-waits-old-copy-kept '+JSON.stringify({old,new:nv,keys,activeIsOld,PASS:!!nv&&nv!==old&&keys.includes(old)&&keys.includes(nv)&&activeIsOld}));return 'O5'})()
+until:1:20000:[PWA] a new build is ready
+eval:(async()=>{await new Promise(r=>setTimeout(r,1200));sessionStorage.setItem('chipHeld',String(document.getElementById('updatechip').hidden));AA_START();return 'start the game'})()
+eval:__aa.logWhen(async()=>window.AA_GAME&&AA_GAME.context().menu&&!AA_GAME.context().cycle,'[OFFGATE-READY] menu')
+until:1:120000:[OFFGATE-READY] menu
+eval:__aa.logWhen(async()=>!document.getElementById('updatechip').hidden,'[OFFGATE-READY] chip shown')
+until:1:10000:[OFFGATE-READY] chip shown
+shot:update-chip
+eval:(()=>{sessionStorage.setItem('chipShown','true');document.getElementById('updatechip').click();return 'tap the chip'})()
+until:6:60000:[PWA] ready
+eval:(async()=>{const held=sessionStorage.getItem('chipHeld')==='true';const shown=sessionStorage.getItem('chipShown')==='true';const page=await (await fetch('armagetronad.html')).text();const servedNext=page.includes('the next build');console.log('[OFFGATE] O7 update-chip-in-menu-tap-switches '+JSON.stringify({hiddenBeforeStart:held,shownInMenu:shown,servedNext,PASS:held&&shown&&servedNext}));return 'O7'})()
+probe:
+eval:__aa.logWhen(async()=>navigator.serviceWorker.controller&&!(await caches.keys()).includes(sessionStorage.getItem('first')),'[OFFGATE-READY] newer copy in use')
+until:1:60000:[OFFGATE-READY] newer copy in use
+eval:(async()=>{const old=sessionStorage.getItem('first');const nv=await __aa.copyName();const copies=(await caches.keys()).filter(k=>k.startsWith(old.slice(0,-12)));const page=await (await fetch('armagetronad.html')).text();const servedNext=page.includes('the next build');console.log('[OFFGATE] O6 newer-copy-takes-over-older-deleted '+JSON.stringify({old,copies,servedNext,PASS:!!old&&copies.length===1&&copies[0]===nv&&servedNext}));return 'O6'})()

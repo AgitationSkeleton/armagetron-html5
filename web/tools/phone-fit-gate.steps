@@ -1,0 +1,16 @@
+# Armagetron_HTML5: every menu fits a phone held sideways with no scrolling.
+# Run with --mobile W,H,2 at a few sizes (740,360  667,375  844,390  915,412).
+# Pass: every screen's overflow is 0 (the screen's content height minus what fits).
+until:1:90000:[PERSIST] populate ok
+until:1:120000:[BOOT] autostart
+wait:3000
+eval:(function(){var out={};['main','settings','local','pause','connecting'].forEach(function(n){AA_SHELL.show(n);var s=document.querySelector('.h5-screen[data-name='+n+']');out[n]=s.scrollHeight-s.clientHeight});AA_SHELL.show('main');return JSON.stringify(out)})()
+eval:AA_SHELL.show('settings');'settings'
+wait:300
+shot:settings
+eval:AA_SHELL.show('local');'local'
+wait:300
+shot:local
+eval:AA_SHELL.show('main');'main'
+wait:300
+shot:main
