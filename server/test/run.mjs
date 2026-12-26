@@ -46,7 +46,7 @@ const hook = createServer((req, res) => {
 });
 await new Promise((r) => hook.listen(HOOK_PORT, '127.0.0.1', r));
 
-const RULES = JSON.stringify({ strong: ['zorp'], weak: ['gnu'], allow: [] });
+const RULES = JSON.stringify({ strong: ['zorp', 'blarg'], weak: ['gnu'], allow: [] });
 const STATE = path.join(os.tmpdir(), `aa-wrangler-${process.pid}`);
 const ADMIN = [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
@@ -285,7 +285,11 @@ try {
   ok((await sub({ token: await start(), name: 'Ace', kills: 1, deaths: 1, win: true, secs: 3 })).status === 400, 'a match under 10 s is refused');
   ok((await sub({ token: await start('rounds'), name: 'Ace', kills: 1, deaths: 1, win: true, secs: 10 })).status === 403, 'a token is for its mode only');
   ok((await sub({ token: await start(), name: 'Ace', arena: '../x', kills: 1, deaths: 1, win: true, secs: 10 })).status === 400, 'an unknown arena is refused');
-  ok((await sub({ token: await start(), name: 'zorpman', kills: 1, deaths: 1, win: true, secs: 10 })).status === 400, 'a name the rules refuse is refused');
+  // (refused names come from addresses of their own: a refused name's address is ignored for 20 days)
+  const subAs = (ip, b) => post('/scores', { mode: 'deathmatch', arena: 'pillars', online: false, bots: 4, ...b }, ORIGIN, { 'CF-Connecting-IP': ip });
+  ok((await subAs('10.9.3.1', { token: await start(), name: 'zorpman', kills: 1, deaths: 1, win: true, secs: 10 })).status === 400, 'a name the rules refuse is refused');
+  ok((await subAs('10.9.3.1', { token: await start(), name: 'Ace', kills: 1, deaths: 1, win: true, secs: 10 })).status === 403, 'and its address is ignored after that, whatever name it sends');
+  ok((await subAs('10.9.3.2', { token: await start(), name: 'GR4LB', kills: 1, deaths: 1, win: true, secs: 10 })).status === 400, 'a rule word written backwards is refused');
   ok((await sub({ token: 'forged.' + 'a'.repeat(18) + '.' + 'b'.repeat(32), name: 'Ace', kills: 1, deaths: 1, win: true, secs: 10 })).status === 403, 'a forged token is refused');
   ok((await post('/scores', { token: await start(), name: 'Ace' }, 'https://evil.example')).status === 403, 'another page cannot post a result');
   // (one name plays one match at a time: the first is moved back a day, as if played then)

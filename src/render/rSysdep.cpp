@@ -666,8 +666,41 @@ static tConfItem<int> sr_maxFPSConf("MAX_FPS", sr_maxFPS,
 // file is inside the #ifndef DEDICATED under "// buffer swap:", so the
 // dedicated build -- which links without -sASYNCIFY and would abort on
 // emscripten_sleep -- never compiles it; docs/porting/browser-runtime-notes.md § 8.
+#if !defined(DEDICATED) && defined(__EMSCRIPTEN__)
+// FRAMES IN STEP WITH THE DISPLAY (phone report, 2026-12: turning stuttered, online too).
+// The drawing path's yield below is setTimeout(0), and MAX_FPS's cap is a timed sleep: frames
+// land wherever the timers put them, not on the display's refresh, so on a phone -- often a
+// 90 or 120 Hz screen -- they reached it unevenly, and a turn (the whole view swinging) showed
+// it. With Module.aaPaceRaf (web/shell.html: on for touch devices, ?pace=raf|timer to choose),
+// the yield waits for the next animation frame instead, skipping refreshes to stay near
+// MAX_FPS (60: every frame at 60 or 90 Hz, every other at 120), and sr_LimitFPS stands aside for
+// that frame. If no animation frame comes (a hidden page), it goes on after 250 ms anyway.
+EM_JS( int, sr_WebPaceRaf, (), { return Module['aaPaceRaf'] ? 1 : 0; } );
+EM_ASYNC_JS( void, sr_WebWaitFrame, ( double minMs ), {
+    await new Promise((resolve) => {
+        let done = false;
+        const finish = (now) => { if (done) return; done = true; Module['aaFrameAt'] = now || performance.now(); resolve(); };
+        const tick = (now) => {
+            if (done) return;
+            if (now - (Module['aaFrameAt'] || 0) >= minMs - 6) finish(now); else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+        setTimeout(() => finish(0), 250);
+    });
+} );
+static bool sr_webPacedFrame = false;
+#endif
+
 void sr_LimitFPS()
 {
+#if !defined(DEDICATED) && defined(__EMSCRIPTEN__)
+    if ( sr_webPacedFrame )
+    {
+        // this frame already waited for the display (sr_WebWaitFrame), at the MAX_FPS pace
+        sr_webPacedFrame = false;
+        return;
+    }
+#endif
     if (sr_maxFPS > 0 && !tRecorder::IsPlayingBack())
     {
         static double last_time = 0;
@@ -913,7 +946,13 @@ void rSysDep::SwapGL(){
     // net-sync thread would run in if one were ever started again. Yielding
     // outside it keeps "the browser never gets control while that window is
     // open" true for free.
-    emscripten_sleep( 0 );
+    if ( sr_WebPaceRaf() )
+    {
+        sr_webPacedFrame = true;
+        sr_WebWaitFrame( sr_maxFPS > 0 ? 1000.0 / sr_maxFPS : 0 );
+    }
+    else
+        emscripten_sleep( 0 );
 #endif
 
 

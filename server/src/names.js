@@ -15,10 +15,23 @@ const LOOK = {
 const strip = (s) => [...String(s || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()].map((c) => LOOK[c] ?? c).join('');
 const collapse = (s) => s.replace(/(.)\1+/g, '$1');
 
+// Every way the name might be read: '1' as i or as l, and a looser reading where
+// q, 6 and 9 are g, l is i, and a closing 'uh'/'ah' is 'a'. nameOk also reads each
+// one backwards, so a word written in reverse ("reggin") is caught too.
+const LOOSE = { q: 'g', 6: 'g', 9: 'g', l: 'i' };
 function readings(name) {
   const base = strip(name);
-  return ['i', 'l'].map((one) => [...base].map((c) => (c === '1' ? one : SUB[c] ?? c)).join(''));
+  const out = ['i', 'l'].map((one) => [...base].map((c) => (c === '1' ? one : SUB[c] ?? c)).join(''));
+  const loose = [...base].map((c) => LOOSE[c] ?? (c === '1' ? 'i' : SUB[c] ?? c)).join('').replace(/(uh|ah|ua)(?=[^a-z]|$)/g, 'a');
+  if (!out.includes(loose)) out.push(loose);
+  return out;
 }
+const backwards = (s) => [...s].reverse().join('');
+// READ BACKWARDS, ONLY THE LONG WORDS, AND NOT 'ing'. A short blocked stem turns up
+// in ordinary words read backwards, and English '-gging' backwards ('bagging')
+// holds a slur; no slur written backwards holds 'ing', so it is taken out first.
+const REV_MIN = 5;
+const unIng = (s) => s.replace(/ing/g, '.');
 
 function words(text) {
   const parts = text.split(/[^a-z]+/).filter(Boolean);
@@ -46,7 +59,11 @@ function rulesOf(env) {
       const list = (a) => (Array.isArray(a) ? a.map((w) => strip(w).replace(/[^a-z]/g, '')).filter(Boolean) : []);
       const allow = list(j.allow).sort((a, b) => b.length - a.length);
       const strong = list(j.strong);
-      r = { allow, allowC: allow.map(collapse), strong, strongC: strong.map(collapse).filter((w) => w.length >= 4), weak: new Set(list(j.weak)) };
+      const loose = (w) => [...w].map((c) => LOOSE[c] ?? c).join('');
+      const allowAll = [...new Set([...allow, ...allow.map(loose)])].sort((a, b) => b.length - a.length);
+      const longOnes = (a) => a.filter((w) => w.length >= REV_MIN);
+      r = { allow: allowAll, allowC: allowAll.map(collapse), strong, strongC: strong.map(collapse).filter((w) => w.length >= 4),
+            revStrong: longOnes(strong), revStrongC: longOnes(strong.map(collapse)), weak: new Set(list(j.weak)) };
     } catch (e) { r = null; }
     cache = { src, rules: r };
   }
@@ -60,11 +77,15 @@ export function nameOk(env, name) {
   const weakHit = (w) => r.weak.has(w) || r.weak.has(w.replace(/(.)\1{2,}/g, '$1$1')) || r.weak.has(collapse(w));
   for (const t of readings(name)) {
     const squashed = t.replace(/[^a-z]/g, '');
+    // allowed words are cut out first, then what is left is read both ways
     const plain = cut(squashed, r.allow);
     const coll = cut(collapse(squashed), r.allowC);
     if (r.strong.some((w) => plain.includes(w)) || r.strongC.some((w) => coll.includes(w))) return false;
+    const bp = cut(backwards(unIng(plain)), r.allow), bc = cut(backwards(unIng(coll)), r.allowC);
+    if (r.revStrong.some((w) => bp.includes(w)) || r.revStrongC.some((w) => bc.includes(w))) return false;
     const ws = words(t).map((w) => cut(w, r.allow)).flatMap((w) => w.split('.').filter(Boolean));
     if ([...ws, squashed].some(weakHit)) return false;
+    if (ws.some((w) => w.length >= REV_MIN && weakHit(backwards(w)))) return false;
   }
   return true;
 }

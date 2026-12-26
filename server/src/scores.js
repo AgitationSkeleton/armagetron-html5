@@ -38,6 +38,7 @@ const KEEP_ROWS = 100000;
 const OVERLAP_S = 5;
 const NAME_MAX = 30;
 const LIST_MS = 30000;
+const IGNORE_MS = 20 * 24 * 3600 * 1000;   // a refused name's address, first offence
 const MODES = ['deathmatch', 'rounds'];
 
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -54,8 +55,20 @@ export class Scores extends DurableObject {
     this.sql.exec('CREATE INDEX IF NOT EXISTS matches_t ON matches (t)');
     this.sql.exec('CREATE TABLE IF NOT EXISTS used (nonce TEXT PRIMARY KEY, t INTEGER)');
     this.sql.exec('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)');
+    // IGNORED ADDRESSES: a name the name rules refuse (names.js) puts its address
+    // here for IGNORE_MS, first offence; until then its starts and results are refused.
+    this.sql.exec('CREATE TABLE IF NOT EXISTS ignored (ip TEXT PRIMARY KEY, until INTEGER)');
     this.hits = new Limiter(WINDOW_MS, 20000);
     this.lists = new Map();         // query -> {t, data}
+  }
+
+  ignoredIp(ip) {
+    this.sql.exec('DELETE FROM ignored WHERE until < ?', Date.now());
+    return [...this.sql.exec('SELECT until FROM ignored WHERE ip = ?', String(ip))].length > 0;
+  }
+  ignoreIp(ip) {
+    this.sql.exec('INSERT OR REPLACE INTO ignored (ip, until) VALUES (?, ?)', String(ip), Date.now() + IGNORE_MS);
+    discord(this.env, this.ctx, `Name refused (score): its address is ignored for ${IGNORE_MS / 86400000} days`, { silent: true });
   }
 
   // The signing key: made once, kept in storage.
@@ -82,6 +95,7 @@ export class Scores extends DurableObject {
   }
 
   async scoreStart(ip, body) {
+    if (this.ignoredIp(ip)) return bad('not recorded', 403);
     if (this.limited('start', ip, START_MAX)) return bad('slow down', 429);
     const mode = String(body && body.mode || '');
     if (!MODES.includes(mode)) return bad('mode');
@@ -99,6 +113,7 @@ export class Scores extends DurableObject {
   }
 
   async scoreSubmit(ip, b) {
+    if (this.ignoredIp(ip)) return bad('not recorded', 403);
     if (this.limited('score', ip, SUBMIT_MAX)) return bad('slow down', 429);
     if (!b || typeof b !== 'object') return bad('bad request');
     const mode = MODES.includes(b.mode) ? b.mode : null;
@@ -113,7 +128,7 @@ export class Scores extends DurableObject {
     const tk = await this.useToken(b.token, mode);
     if (tk.error) return bad(tk.error, 403);
     if (b.secs > tk.elapsed + SLACK_S) return bad('time');
-    if (!nameOk(this.env, name)) return bad('name');
+    if (!nameOk(this.env, name)) { this.ignoreIp(ip); return bad('name'); }
     const now = Date.now();
     const last = [...this.sql.exec('SELECT t FROM matches WHERE name = ? ORDER BY t DESC LIMIT 1', name)][0];
     if (last && now - b.secs * 1000 < last.t - OVERLAP_S * 1000) return bad('overlap');

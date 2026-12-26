@@ -1402,6 +1402,11 @@
     // constant. Keep it: without it a resolution measurement has to be a
     // rebuild, and a rebuild is not the same binary.
     const MAX_CANVAS_PIXELS = 3840 * 2160;
+    // A PHONE DRAWS FEWER: at its full pixel ratio a phone's picture was 2.6 million pixels a
+    // frame (2401x1081 on a 412x915 css phone held sideways), drawn and then copied again by
+    // the film look's print pass (web/page/film-fx.js) -- too much for steady frames on a
+    // phone's GPU. Touch devices get at most this many; the picture is scaled up to fit.
+    const MAX_TOUCH_CANVAS_PIXELS = 1600 * 900;
 
     // ?dpr=N IS AN EXPERIMENT, AND IT IS THE ONLY WAY THIS PORT CAN ASK A PHONE
     // A QUESTION. Nothing in the shipped flow sets it and it is not linked from
@@ -1685,7 +1690,7 @@
         const axisLimit = gpuAxisLimit();
         const size = AALayout.canvasSize({
           vw: window.innerWidth, vh: window.innerHeight, dpr, layout: touchOn ? layoutParam() : urlLayout,
-          gameboy, maxPixels: MAX_CANVAS_PIXELS, axisLimit,
+          gameboy, maxPixels: touchOn ? MAX_TOUCH_CANVAS_PIXELS : MAX_CANVAS_PIXELS, axisLimit,
         });
         if (!size) {
           console.log('[DISPLAY] no usable viewport, keeping canvas ' +
@@ -1708,7 +1713,7 @@
                     (dprOverride !== null ? ' (?dpr override)' : '') +
                     ' -> canvas ' + w + 'x' + h +
                     ' aspect ' + (w / h).toFixed(4) +
-                    (capped ? ' (capped at ' + MAX_CANVAS_PIXELS + ' px)' : '') +
+                    (capped ? ' (capped at ' + (touchOn ? MAX_TOUCH_CANVAS_PIXELS : MAX_CANVAS_PIXELS) + ' px)' : '') +
                     ' gpu-axis-limit ' + (axisLimit || 'unknown') +
                     (axisClamped ? ' (CLAMPED to it)' : '') +
                     (gameboy ? ' gameboy square ' + squareCss + 'css'
@@ -2165,6 +2170,12 @@
     let defaultName = null;
     var Module = {
       canvas: document.getElementById('canvas'),
+      // Frames in step with the display (src/render/rSysdep.cpp, sr_WebWaitFrame): on for touch
+      // devices, where timer-paced frames stuttered; ?pace=raf or ?pace=timer to choose.
+      aaPaceRaf: (() => {
+        const p = new URLSearchParams(location.search).get('pace');
+        return p === 'raf' ? true : p === 'timer' ? false : !!(typeof touchOn !== 'undefined' && touchOn);
+      })(),
       // The game reads its data from the preloaded /data tree and writes user
       // config to /persist (--userdatadir), which tDirectories turns into
       // /persist/var/user.cfg -- the file st_LoadConfig reads FIRST and
