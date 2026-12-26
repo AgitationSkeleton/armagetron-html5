@@ -67,6 +67,20 @@ static tConfItem<bool> sr_webQuietConsoleConf( "WEB_QUIET_CONSOLE", sr_webQuietC
 bool sr_webConsoleOpen = false;
 static bool sr_webConsoleHidden = false;
 static tConfItem<bool> sr_webConsoleHiddenConf( "WEB_CONSOLE_HIDDEN", sr_webConsoleHidden );
+// CHAT STAYS VISIBLE with the console hidden: players' chat lines (src/engine/ePlayer.cpp,
+// se_DisplayChatLocally*) are also kept here, and while the console's lines are hidden the
+// last few of them are drawn in their place, each for SR_WEB_CHAT_SECONDS.
+static const int SR_WEB_CHAT_LINES = 5;
+static const double SR_WEB_CHAT_SECONDS = 12;
+static tString sr_webChat[ SR_WEB_CHAT_LINES ];
+static double sr_webChatAt[ SR_WEB_CHAT_LINES ];
+static int sr_webChatNext = 0;
+void sr_WebChatLine( const tString & line )
+{
+    sr_webChat[ sr_webChatNext ] = line;
+    sr_webChatAt[ sr_webChatNext ] = tSysTimeFloat();
+    sr_webChatNext = ( sr_webChatNext + 1 ) % SR_WEB_CHAT_LINES;
+}
 #endif
 
 static void sr_ConsolePerFrame(){
@@ -199,6 +213,28 @@ void rConsole::Render(){
         bool const hiddenLines = sr_webConsoleHidden && !sr_webConsoleOpen;
 #else
         bool const hiddenLines = false;
+#endif
+#if defined(__EMSCRIPTEN__) && !defined(DEDICATED)
+        if (!quiet && hiddenLines){
+            // the console's lines are hidden: the recent chat instead (see sr_WebChatLine), shown
+            // whatever TEXT_OUT says (the browser client runs with it off during play)
+            rTextField out(rTextField::Pixelize(-.95f,W),rTextField::Pixelize(.99f,H),rCWIDTH_CON,rCHEIGHT_CON);
+            out.SetWidth(static_cast<int>(1.9f/out.GetCWidth()));
+            out.SetIndent(sr_indent);
+            bool any = false;
+            for ( int k = 0; k < SR_WEB_CHAT_LINES; ++k )
+            {
+                int j = ( sr_webChatNext + k ) % SR_WEB_CHAT_LINES;
+                if ( sr_webChat[ j ].Len() > 1 && Time - sr_webChatAt[ j ] < SR_WEB_CHAT_SECONDS )
+                {
+                    if ( !any ) { RenderEnd(); any = true; }
+                    rTextField::SetDefaultColor( tColor(1,1,1) );
+                    out << sr_webChat[ j ];
+                    out.ResetColor();
+                }
+            }
+            rTextField::SetDefaultColor( tColor(1,1,1) );
+        }
 #endif
         if (!quiet && !hiddenLines && (sr_textOut || rForceTextCallback::ForceText())){
             if (lastCustomTimeout<Time-5 &&

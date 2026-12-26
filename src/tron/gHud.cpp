@@ -623,11 +623,23 @@ static void sg_MinimapWall(gNetPlayerWall *w, eCoord const &lo, REAL sx, REAL sy
     gCycle *c = w ? w->Cycle() : NULL;
     if (!c)
         return;
+    // a dead cycle's walls go as the world's do (gWall.cpp): they stay up for
+    // CYCLE_WALLS_STAY_UP_DELAY, then fade out over half a second -- the minimap kept
+    // drawing them after they had gone
+    REAL alpha = 1;
+    if (!c->Alive() && gCycle::WallsStayUpDelay() >= 0)
+    {
+        alpha = 1 - (se_GameTime() - c->DeathTime() - gCycle::WallsStayUpDelay()) * 2;
+        if (alpha <= 0)
+            return;
+        if (alpha > 1)
+            alpha = 1;
+    }
     eCoord const &a = w->EndPoint(0), &b = w->EndPoint(1);
     gRealColor const &col = c->trailColor_;
-    Color(col.r, col.g, col.b, 1);
+    Color(col.r, col.g, col.b, alpha);
     Vertex(ox + (a.x - lo.x) * sx, oy + (a.y - lo.y) * sy, 0);
-    Color(col.r, col.g, col.b, 1);
+    Color(col.r, col.g, col.b, alpha);
     Vertex(ox + (b.x - lo.x) * sx, oy + (b.y - lo.y) * sy, 0);
 }
 

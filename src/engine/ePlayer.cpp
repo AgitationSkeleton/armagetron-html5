@@ -1456,6 +1456,9 @@ void ePlayer::LogIn()
     }
 }
 
+#if defined(__EMSCRIPTEN__) && !defined(DEDICATED)
+void sr_WebChatLine( const tString & line );   // src/render/rConsoleGraph.cpp: chat shown with the console hidden
+#endif
 static void se_DisplayChatLocally( ePlayerNetID* p, const tString& say )
 {
 #ifdef DEBUG_X
@@ -1475,6 +1478,9 @@ static void se_DisplayChatLocally( ePlayerNetID* p, const tString& say )
         message << ": " << say << '\n';
 
         con << message;
+#if defined(__EMSCRIPTEN__) && !defined(DEDICATED)
+        sr_WebChatLine( message );
+#endif
     }
 }
 
@@ -1483,6 +1489,11 @@ static void se_DisplayChatLocallyClient( ePlayerNetID* p, const tString& message
     if ( p && !p->IsSilenced() && se_enableChat )
     {
         con << message << "\n";
+#if defined(__EMSCRIPTEN__) && !defined(DEDICATED)
+        tString line( message );
+        line << "\n";
+        sr_WebChatLine( line );
+#endif
     }
 }
 
