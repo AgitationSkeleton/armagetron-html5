@@ -434,6 +434,7 @@ var AAShellUI = (function () {
       // flattened arena walls, and they looked gone
       lines.push('CAMERA_VISIBILITY_LOWER_WALL 0');
       lines.push('WEB_QUIET_CONSOLE ' + (backdrop ? 1 : 0));   // (BACKDROP; saved, so always set)
+      lines.push('WEB_CONSOLE_HIDDEN 1');   // console lines only while it is open (~); src/render/rConsoleGraph.cpp
       lines.push('CONSOLE_LADDER_LOG 1');      // (the score board reads kills and deaths from it)
       lines.push('SPECTATOR_AUTO_CAMERA ' + (get('autocam', 'auto') === 'auto' ? 1 : 0),
                  'SPECTATOR_HIDE_TEXT ' + (get('spectext', 'hide') === 'hide' ? 1 : 0));
@@ -1400,9 +1401,10 @@ var AAShellUI = (function () {
           e.stopImmediatePropagation(); e.preventDefault();
         } else if ((e.key === 'm' || e.key === 'M') && free && !e.ctrlKey && !e.altKey && !e.metaKey) {
           if (e.type === 'keydown' && !e.repeat) {
-            var on = get('map', 'off') === 'off';
-            if (!on) put('mapLast', get('map', 'tr'));
-            put('map', on ? get('mapLast', 'tr') : 'off');
+            // (not "on": a var here would shadow the online state, on, in all of onKey)
+            var mapOn = get('map', 'off') === 'off';
+            if (!mapOn) put('mapLast', get('map', 'tr'));
+            put('map', mapOn ? get('mapLast', 'tr') : 'off');
             config(mapLines());
             call('aa_web_save_config', [], []);
           }

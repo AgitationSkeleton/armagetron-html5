@@ -121,6 +121,8 @@ test('Enter is chat in a round: the pad, the tap and the label follow one rule',
   assert.equal(tap(ctx(false, false), false, true), 'pad-chat', 'portrait, between rounds: the pad opens chat');
   assert.equal(tap(ctx(false, false), false, false), 'enter', 'landscape has no pad');
   assert.equal(tap(ctx(true, false), false, true), 'enter', 'a menu wants Enter');
+  assert.equal(T.tapMeans(ctx(false, false), { onField: false, gameboy: false, online: true }), 'pad-chat', 'landscape on a server: no Enter (it would open chat and the keyboard)');
+  assert.equal(T.tapMeans(ctx(true, false), { onField: false, gameboy: false, online: true }), 'enter', 'a menu on a server still takes Enter');
 
   const st = (chatPossible, c) => ({ chatPossible, context: c });
   assert.equal(T.enterOpensChat(st(true, ctx(false, false))), true);

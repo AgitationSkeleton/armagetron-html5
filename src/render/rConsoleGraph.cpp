@@ -59,6 +59,14 @@ double sr_webQuietUntil = 0;
 // with it SPECTATOR_HIDE_TEXT) was running.
 static bool sr_webQuietConsole = false;
 static tConfItem<bool> sr_webQuietConsoleConf( "WEB_QUIET_CONSOLE", sr_webQuietConsole );
+// WEB_CONSOLE_HIDDEN 1: the console's lines (the log, chat, joins, the connection's messages)
+// are drawn only while the console is open (CONSOLE_INPUT, the ~ key; src/tron/gMenus.cpp
+// do_con sets sr_webConsoleOpen). The centre messages ("Waiting for real players...", a
+// round's winner) are not console lines and still show. A phone has no ~, so there the
+// console never shows (phone report, 2026-12: joining a server showed it).
+bool sr_webConsoleOpen = false;
+static bool sr_webConsoleHidden = false;
+static tConfItem<bool> sr_webConsoleHiddenConf( "WEB_CONSOLE_HIDDEN", sr_webConsoleHidden );
 #endif
 
 static void sr_ConsolePerFrame(){
@@ -187,7 +195,12 @@ void rConsole::Render(){
             sr_ResetRenderState(true);
         }
 
-        if (!quiet && (sr_textOut || rForceTextCallback::ForceText())){
+#if defined(__EMSCRIPTEN__) && !defined(DEDICATED)
+        bool const hiddenLines = sr_webConsoleHidden && !sr_webConsoleOpen;
+#else
+        bool const hiddenLines = false;
+#endif
+        if (!quiet && !hiddenLines && (sr_textOut || rForceTextCallback::ForceText())){
             if (lastCustomTimeout<Time-5 &&
                     lastTimeout+timeout<Time && currentTop<currentIn){
                 currentTop++;

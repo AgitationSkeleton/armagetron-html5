@@ -743,8 +743,14 @@ public:
     }
 };
 
+#if defined(__EMSCRIPTEN__) && !defined(DEDICATED)
+extern bool sr_webConsoleOpen;   // src/render/rConsoleGraph.cpp, WEB_CONSOLE_HIDDEN
+#endif
 void do_con(){
     su_ClearKeys();
+#if defined(__EMSCRIPTEN__) && !defined(DEDICATED)
+    sr_webConsoleOpen = true;
+#endif
         
     se_ChatState( ePlayerNetID::ChatFlags_Console, true );
     sr_con.SetHeight(20,false);
@@ -762,6 +768,9 @@ void do_con(){
 
     se_SetShowScoresAuto(true);
     sr_con.SetHeight(7,false);
+#if defined(__EMSCRIPTEN__) && !defined(DEDICATED)
+    sr_webConsoleOpen = false;
+#endif
 }
 #endif
 

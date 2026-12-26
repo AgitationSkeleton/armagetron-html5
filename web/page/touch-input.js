@@ -111,11 +111,14 @@ var AATouchInput = (function () {
   //   'pad-chat'  portrait, in a round with no menu: Enter would open chat,
   //               and the pad's Enter (labelled "Chat" then) is how that is
   //               done, so a stray tap doesn't. Landscape has no pad.
+  //               On a server (o.online) with no menu up it is the same in either layout:
+  //               joining showed the server's message, and a tap on it (Enter) opened
+  //               chat and the phone keyboard. The message goes by itself or with Esc.
   //   'enter'     Enter.
   var tapMeans = function (context, o) {
     if (context.driving) return 'steering';
     if (o.onField) return 'keyboard';
-    if (o.gameboy && !context.menu) return 'pad-chat';
+    if ((o.gameboy || o.online) && !context.menu) return 'pad-chat';
     return 'enter';
   };
 

@@ -1988,7 +1988,7 @@
           return;
         }
         // What the tap means: AATouchInput.tapMeans ("ENTER IS CHAT IN A ROUND").
-        switch (AATouchInput.tapMeans(game.context(), { onField: keyboard.onField(), gameboy })) {
+        switch (AATouchInput.tapMeans(game.context(), { onField: keyboard.onField(), gameboy, online: game.connected() })) {
           case 'steering':
             console.log('[TOUCH] tap ignored: the game is asking for steering');
             return;
