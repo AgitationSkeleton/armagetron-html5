@@ -582,8 +582,33 @@
     html.aa-gameboy #h5shell { background:rgba(0,0,0,.94); }
     #h5shell .h5-screen { display:none; width:min(760px, 100%); max-height:100%; overflow-y:auto;
                           overscroll-behavior:contain; box-sizing:border-box; padding:8px 0; }
-    /* the keyboard line and split screen (keyboard and gamepads) mean nothing on a phone */
+    /* the keyboard line means nothing on a phone */
     @media (pointer: coarse) { #h5shell .h5-keys, #h5shell .h5-desk { display:none; } }
+    /* TOUCH SPLIT SCREEN (web/page/touch-seats.js): each touch player's layer over
+       their view; the one-player controls step aside while it is up */
+    html.aa-seats #touch { display:none !important; }
+    #aa-seats { position:fixed; inset:0; pointer-events:none; z-index:30; }
+    .aa-seat { position:fixed; pointer-events:auto; touch-action:none; user-select:none;
+               -webkit-user-select:none; -webkit-touch-callout:none; box-sizing:border-box;
+               outline:1px solid rgba(160,220,255,.18); outline-offset:-1px; }
+    .aa-seat-turned { transform:rotate(180deg); }
+    .aa-seat-zone { position:absolute; bottom:0; height:100%; display:flex; align-items:flex-end;
+                    padding:0 4% 3%; box-sizing:border-box; color:rgba(200,235,255,.32);
+                    font:600 clamp(18px, 5vmin, 40px)/1 system-ui, sans-serif; }
+    .aa-seat-left  { left:0; width:50%; justify-content:flex-start; }
+    .aa-seat-right { right:0; width:50%; justify-content:flex-end; }
+    .aa-seat-brake { left:36%; width:28%; justify-content:center; display:none;
+                     font-size:clamp(10px, 2.4vmin, 16px); letter-spacing:.1em; }
+    .aa-seat-brakeon .aa-seat-brake { display:flex; }
+    .aa-seat-zone.aa-down { background:rgba(160,220,255,.10); color:rgba(220,245,255,.7); }
+    .aa-seat-tag { position:absolute; left:50%; bottom:3%; transform:translateX(-50%); pointer-events:none;
+                   font:600 clamp(10px, 2.2vmin, 14px)/1 system-ui, sans-serif; padding:.25em .6em;
+                   border:1px solid rgba(160,220,255,.4); border-radius:1em; color:rgba(200,235,255,.7);
+                   background:rgba(0,0,0,.35); opacity:.8; }
+    .aa-seat-brakeon .aa-seat-tag { bottom:auto; top:3%; }
+    .aa-seat-pause { position:absolute; left:2%; top:2%; width:2.6em; height:2.6em; border-radius:50%;
+                     border:1px solid rgba(160,220,255,.45); background:rgba(0,0,0,.4); color:#cfefff;
+                     font:700 13px/1 system-ui, sans-serif; touch-action:manipulation; }
     /* split screen: the match in two columns, then one row per player */
     #h5shell .h5-screen[data-name="split"] { width:min(860px, 100%); }
     #h5shell .h5-sp-match { grid-template-columns:1fr 1fr; }
@@ -931,8 +956,10 @@
         <label>Rounds <select id="h5sp-rounds"></select></label>
         <label>Arena <select id="h5sp-arena"></select></label>
         <label>Arena size <select id="h5sp-size"></select></label>
+        <label>Seats <select id="h5sp-seats"></select></label>
+        <label>Orientation <select id="h5sp-orient"></select></label>
       </div>
-      <div class="h5-sp-row h5-sp-head"><b></b><span>Name</span><span>Colour</span><span>Keys</span><span>Gamepad</span></div>
+      <div class="h5-sp-row h5-sp-head"><b></b><span>Name</span><span>Colour</span><span>Controls</span><span>Gamepad</span></div>
       <div id="h5sp-rows"></div>
       <p class="h5-status" id="h5spstatus"></p>
       <div class="h5-row"><button data-act="split-start">START</button><button data-act="split-back">BACK</button></div>
@@ -961,7 +988,7 @@
         <button data-act="local">LAN</button>
         <button class="h5-bt" data-act="local">BLUETOOTH</button>
         <button data-act="vios">VIO'S ARCADE</button>
-        <button class="h5-desk" data-act="split">SPLIT SCREEN</button>
+        <button data-act="split">SPLIT SCREEN</button>
         <button data-act="on-back">BACK</button>
       </div>
       <p class="h5-status" id="h5onstatus"></p>
@@ -1179,6 +1206,7 @@
   <!-- @page-module web/page/page-config.js -->
   <!-- @page-module web/page/touch-prefs.js -->
   <!-- @page-module web/page/touch-input.js -->
+  <!-- @page-module web/page/touch-seats.js -->
   <!-- @page-module web/page/params.js -->
   <!-- @page-module web/page/layout.js -->
   <!-- @page-module web/page/phone-keyboard.js -->
@@ -1588,8 +1616,13 @@
     // MainActivity.java); both are asked when Settings > Touch layout picks one.
     const urlLayout = (() => { try { return AALayout.layoutParam(location.search); } catch (e) { return null; } })();
     const layoutParam = () => AATouchPrefs.layout(touchPrefs, urlLayout);
+    // (a touch split-screen match holds its own way round while it lasts:
+    // web/page/shell-ui.js calls AA_HOLD_ORIENTATION('portrait' | 'landscape'),
+    // then AA_HOLD_ORIENTATION(null) for the setting's own again)
+    let splitHold = null;
+    window.AA_HOLD_ORIENTATION = (mode) => { splitHold = mode || null; holdOrientation(); };
     const holdOrientation = () => {
-      const o = touchOn ? (layoutParam() || 'auto') : 'auto';
+      const o = splitHold || (touchOn ? (layoutParam() || 'auto') : 'auto');
       try { if (window.AAOrientation && window.AAOrientation.lock) { window.AAOrientation.lock(o); return; } } catch (e) { /* no bridge */ }
       try {
         if (!screen.orientation) return;

@@ -41,6 +41,7 @@ static const bool se_solidRender = false;
 #include "tRecorder.h"
 #include "rScreen.h"
 #include "rFont.h"
+#include "rViewport.h"
 #include "gSensor.h"
 #include "ePlayer.h"
 #include "eSound.h"
@@ -4913,6 +4914,7 @@ void gCycle::RenderName( const eCamera* cam ) {
 
     xp /= wp;
     yp /= wp;
+    if ( sr_viewportTurned ) { xp = -xp; yp = -yp; }   // (the turn is in the projection: drawn turned below)
     yp += rCHEIGHT_NORMAL;// * 2.0;
 
     if (xp <= -1 || xp >= 1 || yp <= -1 || yp >= 1) {
@@ -4944,6 +4946,7 @@ void gCycle::RenderName( const eCamera* cam ) {
     ProjMatrix();
     glPushMatrix();
     glLoadIdentity();
+    sr_TurnProjection();
 
     glColor4f(1, 1, 1, alpha);
     DisplayTextAutoWidth(xp, yp, this->player->GetName(), rCHEIGHT_NORMAL, 0, 0);

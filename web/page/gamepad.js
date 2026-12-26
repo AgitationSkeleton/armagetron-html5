@@ -102,6 +102,7 @@ var AAGamepad = (function () {
   //   menu(event, padIndex)             'up' 'down' 'left' 'right' 'accept' 'back' 'start'
   //   player(k)                         optional: the player (0-3) pad k drives, -1 none;
   //                                     without it pad k drives player k
+  //   extra(p)                          optional: more bits for player p (touch split screen)
   //   activity()                        any pad input (the screensaver's idle timer)
   //   log(line)
   // }
@@ -147,7 +148,8 @@ var AAGamepad = (function () {
           else delete held[pad.index + ':' + ev];
         });
       }
-      for (var p = 0; p < 4; p++) send(p, bits[p]);
+      // (touch split screen's players, web/page/touch-seats.js: the same bits)
+      for (var p = 0; p < 4; p++) send(p, bits[p] | (hooks.extra ? hooks.extra(p) | 0 : 0));
       requestAnimationFrame(frame);
     };
     // First press fires at once; a held direction repeats after 380 ms, every 120 ms.

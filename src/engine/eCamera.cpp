@@ -31,6 +31,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "eCamera.h"
 #include "eSound.h"
 #include "rScreen.h"
+#include "rViewport.h"
 #include "eGameObject.h"
 #include "uInputQueue.h"
 //#include "eTess.h"
@@ -1516,6 +1517,7 @@ void eCamera::Render(){
 
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
+    sr_TurnProjection();
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
 

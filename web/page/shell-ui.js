@@ -125,7 +125,8 @@ var AAShellUI = (function () {
              [117, 'GLANCE_LEFT'], [111, 'GLANCE_RIGHT'], [105, 'GLANCE_BACK']],
     numpad: [[260, 'CYCLE_TURN_LEFT'], [262, 'CYCLE_TURN_RIGHT'], [261, 'CYCLE_BRAKE'], [264, 'GLANCE_BACK']],
   };
-  var LAYOUT_NAMES = { wasd: 'WASD', arrows: 'Arrows', ijkl: 'IJKL', numpad: 'Numpad', none: 'None' };
+  // 'touch': the player's own controls over their view (web/page/touch-seats.js)
+  var LAYOUT_NAMES = { wasd: 'WASD', arrows: 'Arrows', ijkl: 'IJKL', numpad: 'Numpad', touch: 'Touch screen', none: 'None' };
   var SPLIT_KEYS = ['wasd', 'arrows', 'ijkl', 'numpad'];
   // ---- arenas (web/page/arenas.js): 'random' or a preset, and a size ------------------
   var Arenas = typeof AAArenas !== 'undefined' ? AAArenas : null;
@@ -133,9 +134,10 @@ var AAShellUI = (function () {
   var ARENA_SIZES = ['small', 'medium', 'large', 'huge'];
   var SPLIT_CHOICES = { n: [2, 3, 4], mode: ['deathmatch', 'rounds'], bots: [0, 1, 2, 3, 4, 6, 8],
                         teams: ['ffa', 'coop'], time: [3, 5, 10, 20, 0], kills: [10, 25, 50, 0], rounds: [5, 10, 20],
-                        arena: ARENA_IDS, size: ARENA_SIZES };
+                        arena: ARENA_IDS, size: ARENA_SIZES,
+                        seats: ['facing', 'same'], orient: ['auto', 'portrait', 'landscape'] };
   var SPLIT_DEFAULT = { n: 2, mode: 'deathmatch', bots: 2, teams: 'ffa', time: 5, kills: 25, rounds: 10,
-                        arena: 'grid', size: 'medium' };
+                        arena: 'grid', size: 'medium', seats: 'facing', orient: 'auto' };
   // A saved (or half-saved, or edited) setup made whole: every value one of the choices.
   var splitConfig = function (raw) {
     raw = raw || {};
@@ -148,7 +150,7 @@ var AAShellUI = (function () {
     var rp = Array.isArray(raw.p) ? raw.p : [];
     c.p = [0, 1, 2, 3].map(function (i) {
       var q = rp[i] || {};
-      var keys = q.keys === 'none' || LAYOUTS[q.keys] ? q.keys : SPLIT_KEYS[i];
+      var keys = q.keys === 'none' || q.keys === 'touch' || LAYOUTS[q.keys] ? q.keys : SPLIT_KEYS[i];
       var pad = +q.pad >= 0 && +q.pad <= 4 && q.pad !== undefined && q.pad !== null ? +q.pad : i + 1;
       var color = +q.color >= 0 && +q.color < COLORS.length ? +q.color : i % COLORS.length;
       return { name: cleanName(q.name) || 'Player ' + (i + 1), color: color, keys: keys, pad: pad };
@@ -161,7 +163,7 @@ var AAShellUI = (function () {
     for (var i = 0; i < c.n; i++) {
       var q = c.p[i], who = 'Player ' + (i + 1);
       if (q.keys === 'none' && !q.pad) out.push(who + ' has no controls.');
-      if (q.keys !== 'none') {
+      if (q.keys !== 'none' && q.keys !== 'touch') {
         if (keys[q.keys]) out.push(keys[q.keys] + ' and ' + who + ' both use ' + LAYOUT_NAMES[q.keys] + '.');
         else keys[q.keys] = who;
       }
@@ -186,8 +188,25 @@ var AAShellUI = (function () {
     });
     return lines;
   };
+  // Touch split screen (web/page/touch-seats.js): the seats and orientation
+  // count when a touch player is among the first two of two.
+  var splitTouch = function (c) {
+    for (var i = 0; i < c.n; i++) if (c.p[i].keys === 'touch') return true;
+    return false;
+  };
+  var splitLayout = function (c) {
+    var cv = typeof document !== 'undefined' && document.getElementById('canvas');
+    var w = cv && cv.width || 16, h = cv && cv.height || 10;
+    var two = c.n === 2 && (c.p[0].keys === 'touch' || c.p[1].keys === 'touch');
+    if (typeof AATouchSeats === 'undefined') {
+      return { conf: VIEWPORTS[c.n], swap: 0, turn: 0, views: [] };
+    }
+    return AATouchSeats.layout(c.n, two ? c.orient : 'auto', two && c.seats === 'facing', w, h);
+  };
   var splitLines = function (c) {
-    var lines = ['VIEWPORT_CONF ' + VIEWPORTS[c.n]].concat(splitKeyLines(c));
+    var lay = splitLayout(c);
+    var lines = ['VIEWPORT_CONF ' + lay.conf, 'WEB_VIEWPORT_TURN ' + lay.turn,
+                 'WEB_VIEWPORT_SWAP ' + lay.swap].concat(splitKeyLines(c));
     for (var i = 0; i < 4; i++) {
       var q = c.p[i], col = COLORS[q.color][1], p = i + 1;
       lines.push('PLAYER_' + p + ' ' + q.name, 'COLOR_R_' + p + ' ' + col[0], 'COLOR_G_' + p + ' ' + col[1],
@@ -414,7 +433,7 @@ var AAShellUI = (function () {
       if (splitOn) {
         lines = lines.concat(splitLines(splitCfg()));
       } else {
-        lines.push('VIEWPORT_CONF 0');
+        lines.push('VIEWPORT_CONF 0', 'WEB_VIEWPORT_TURN 0', 'WEB_VIEWPORT_SWAP 0');
         lines = lines.concat(keyLines(1));
         // a watcher stays one: settings applied during the screensaver or the title
         // screen's match must not put player 1 into it at the next round
@@ -443,6 +462,27 @@ var AAShellUI = (function () {
     // ---- split screen ----------------------------------------------------------
     // Saved as h5.split (JSON). Player 1's name and colour are the ones in Settings.
     var splitOn = false;
+    // touch players' controls (web/page/touch-seats.js); their bits go out with the
+    // gamepads' (gamepad.js extra), or straight to the engine where there are none
+    var padsUp = false;
+    var seats = typeof AATouchSeats !== 'undefined' ? AATouchSeats.create({
+      send: function (p, bits) { if (!padsUp) call('aa_web_pad', ['number', 'number'], [p, bits]); },
+      pause: function () { if (screen === 'none' && inGame()) show('pause'); },
+      brake: function () { return get('tbrake', 'on') !== 'off'; },
+      log: function (l) { console.log(l); },
+    }) : { show: function () {}, stop: function () {}, releaseAll: function () {}, bits: function () { return 0; } };
+    // up while a split match with touch players is played (not paused, not at the menus)
+    var seatsUpdate = function (s) {
+      if (!splitOn || s < 2 || !inGame() || screen !== 'none') { seats.show(null); return; }
+      var c = splitCfg(), lay = splitLayout(c), specs = [];
+      for (var i = 0; i < c.n; i++) {
+        if (c.p[i].keys !== 'touch' || !lay.views[i]) continue;
+        var col = COLORS[c.p[i].color][1];
+        specs.push({ player: i, view: lay.views[i], turned: lay.views[i].turned, name: c.p[i].name,
+                     color: 'rgb(' + col.map(function (x) { return Math.round(x * 17); }).join(',') + ')' });
+      }
+      seats.show(specs);
+    };
     var padMap = [0, 0, 0, 0];          // one player: every pad drives player 1
     var splitCfg = function () {
       var raw;
@@ -456,7 +496,18 @@ var AAShellUI = (function () {
       mode: { deathmatch: 'Deathmatch (respawn)', rounds: 'Rounds (last one standing)' },
       teams: { ffa: 'Free for all', coop: 'Players vs bots' },
     };
-    var SPLIT_FIELDS = ['n', 'mode', 'bots', 'teams', 'time', 'kills', 'rounds', 'arena', 'size'];
+    var SPLIT_FIELDS = ['n', 'mode', 'bots', 'teams', 'time', 'kills', 'rounds', 'arena', 'size', 'seats', 'orient'];
+    SPLIT_LABELS.seats = { facing: 'Facing (player 2 at the far end)', same: 'Same way' };
+    SPLIT_LABELS.orient = { auto: 'Auto', portrait: 'Portrait (one above the other)', landscape: 'Landscape (side by side)' };
+    // a touch screen: Touch screen is a player's choice of controls
+    var touchScreen = function () {
+      return document.documentElement.classList.contains('aa-touchcap') ||
+             (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    };
+    var connectedPads = function () {
+      var raw = navigator.getGamepads ? navigator.getGamepads() || [] : [];
+      return Array.prototype.filter.call(raw, function (p) { return p && p.connected !== false; });
+    };
     var arenaName = function (id) {
       if (id === 'random') return 'Random';
       var a = Arenas && Arenas.PRESETS.filter(function (q) { return q.id === id; })[0];
@@ -467,6 +518,14 @@ var AAShellUI = (function () {
       if (!sel.options.length) SPLIT_CHOICES[key].forEach(function (v) { sel.add(new Option(label(v), v)); });
     };
     var fillSplit = function () {
+      // a touch screen with no gamepad, the setup never saved: players 1 and 2 on touch to begin with
+      if (touchScreen() && !connectedPads().length && get('split', '') === '') {
+        var first = splitCfg();
+        first.p[0].keys = 'touch';
+        first.p[1].keys = 'touch';
+        first.p[0].pad = first.p[1].pad = 0;
+        put('split', JSON.stringify(first));
+      }
       var c = splitCfg();
       fillChoice('h5sp-n', 'n', String);
       fillChoice('h5sp-mode', 'mode', function (v) { return SPLIT_LABELS.mode[v]; });
@@ -477,6 +536,8 @@ var AAShellUI = (function () {
       fillChoice('h5sp-rounds', 'rounds', String);
       fillChoice('h5sp-arena', 'arena', arenaName);
       fillChoice('h5sp-size', 'size', function (v) { return Arenas ? Arenas.SIZE_NAMES[v] : v; });
+      fillChoice('h5sp-seats', 'seats', function (v) { return SPLIT_LABELS.seats[v]; });
+      fillChoice('h5sp-orient', 'orient', function (v) { return SPLIT_LABELS.orient[v]; });
       SPLIT_FIELDS.forEach(function (k) { $('h5sp-' + k).value = String(c[k]); });
       var rows = $('h5sp-rows');
       if (!rows.children.length) {
@@ -492,12 +553,15 @@ var AAShellUI = (function () {
           rows.appendChild(row);
           var cs = $('h5sp-color-' + i), ks = $('h5sp-keys-' + i), ps = $('h5sp-pad-' + i);
           COLORS.forEach(function (col, j) { cs.add(new Option(col[0], j)); });
-          SPLIT_KEYS.concat('none').forEach(function (k) { ks.add(new Option(LAYOUT_NAMES[k], k)); });
+          SPLIT_KEYS.concat('touch', 'none').forEach(function (k) { ks.add(new Option(LAYOUT_NAMES[k], k)); });
+          ks.addEventListener('change', splitShowRows);
           [1, 2, 3, 4, 0].forEach(function (n) { ps.add(new Option(n ? 'Pad ' + n : 'None', n)); });
         }
       }
+      var tOk = touchScreen();
       for (var p = 1; p <= 4; p++) {
         var q = c.p[p - 1];
+        $('h5sp-keys-' + p).querySelector('option[value="touch"]').hidden = !tOk && q.keys !== 'touch';
         $('h5sp-name-' + p).value = q.name;
         $('h5sp-color-' + p).value = String(q.color);
         $('h5sp-keys-' + p).value = q.keys;
@@ -511,6 +575,9 @@ var AAShellUI = (function () {
       Array.prototype.forEach.call($('h5sp-rows').children, function (r) { r.hidden = +r.dataset.p > n; });
       $('h5sp-kills').closest('label').hidden = !dm;
       $('h5sp-rounds').closest('label').hidden = dm;
+      var two = n === 2 && ($('h5sp-keys-1').value === 'touch' || $('h5sp-keys-2').value === 'touch');
+      $('h5sp-seats').closest('label').hidden = !two;
+      $('h5sp-orient').closest('label').hidden = !two;
     };
     var readSplit = function () {
       var raw = {};
@@ -537,6 +604,13 @@ var AAShellUI = (function () {
       leaveBackdrop();
       splitOn = true;
       padMap = splitPadMap(c);
+      // touch players: the device held the way the match is laid out (a phone flat
+      // between two players must not turn round), where it can be
+      if (splitTouch(c) && window.AA_HOLD_ORIENTATION) {
+        var lay = splitLayout(c);
+        window.AA_HOLD_ORIENTATION(c.n === 2 ? (lay.conf === 1 ? 'portrait' : 'landscape')
+                                             : (window.innerHeight > window.innerWidth ? 'portrait' : 'landscape'));
+      }
       config(settingLines());
       config(splitMatchLines(c));
       var sa = arenaBuild(c.arena);
@@ -551,6 +625,8 @@ var AAShellUI = (function () {
       if (!splitOn) return;
       splitOn = false;
       padMap = [0, 0, 0, 0];
+      seats.stop();
+      if (window.AA_HOLD_ORIENTATION) window.AA_HOLD_ORIENTATION(null);
       config(settingLines());
     };
     var mapLines = function () {
@@ -1471,6 +1547,7 @@ var AAShellUI = (function () {
     var tick = function () {
       var s = state();
       if (s < 0) return;
+      seatsUpdate(s);
       if (s >= 1 && !applied) { applied = true; config(settingLines()); }
       root.classList.toggle('h5-ready', s >= 1);
       root.classList.toggle('h5-public-relay', onPublicRelay());
@@ -1561,7 +1638,8 @@ var AAShellUI = (function () {
       if (i >= 0 && i < el.options.length) el.selectedIndex = i;
     };
     if (typeof AAGamepad !== 'undefined') {
-      AAGamepad.create(Module, {
+      padsUp = !!AAGamepad.create(Module, {
+        extra: function (p) { return seats.bits(p); },
         mode: function () {
           if (screen === 'engine') return 'off';
           if (screen === 'none') {

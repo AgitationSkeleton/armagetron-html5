@@ -62,3 +62,23 @@ test('match lines follow the mode, limits and teams', () => {
     assert.ok(rounds.includes(l), l);
   }
 });
+
+test('touch: a player\'s controls, never a shared-keys problem; facing turns player 2', () => {
+  const T = loadPageModule('web/page/touch-seats.js', 'AATouchSeats');
+  const S2 = loadPageModule('web/page/shell-ui.js', 'AAShellUI', {
+    location: { search: '?bridge=ws://127.0.0.1:8010', hostname: 'localhost', pathname: '/' },
+    URLSearchParams, window: {}, AATouchSeats: T,
+  });
+  const c = S2.splitConfig({ n: 2, seats: 'facing', orient: 'portrait', p: [{ keys: 'touch', pad: 0 }, { keys: 'touch', pad: 0 }] });
+  same(c.p.slice(0, 2).map((q) => q.keys), ['touch', 'touch']);
+  same(S2.splitProblems(c), []);
+  const L = S2.splitLines(c);
+  for (const l of ['VIEWPORT_CONF 1', 'WEB_VIEWPORT_TURN 2', 'WEB_VIEWPORT_SWAP 1']) assert.ok(L.includes(l), l);
+  // the same way round: nothing turned
+  const L2 = S2.splitLines(S2.splitConfig({ n: 2, seats: 'same', orient: 'landscape', p: [{ keys: 'touch' }, { keys: 'wasd' }] }));
+  for (const l of ['VIEWPORT_CONF 2', 'WEB_VIEWPORT_TURN 0', 'WEB_VIEWPORT_SWAP 0']) assert.ok(L2.includes(l), l);
+  // keyboard players only: the seats and orientation do not count
+  const L3 = S2.splitLines(S2.splitConfig({ n: 2, seats: 'facing', orient: 'portrait', p: [{ keys: 'wasd' }, { keys: 'arrows' }] }));
+  assert.ok(L3.includes('WEB_VIEWPORT_TURN 0'));
+  assert.equal(S2.splitConfig({ seats: 'sideways', orient: 'diagonal' }).seats, 'facing');
+});

@@ -1155,6 +1155,7 @@ void sr_ResetRenderState(bool menu){
 
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
+    sr_TurnProjection();
 
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();

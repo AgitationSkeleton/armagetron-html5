@@ -34,19 +34,100 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #ifndef DEDICATED
 #include "rGL.h"
+#include "rRender.h"
 //#include <GL/glu>
 #ifdef POWERPAK_DEB
 #include "PowerPak/powerdraw.h"
 #endif
 #endif
 
+#ifdef __EMSCRIPTEN__
+// TURNED VIEWPORTS (the web page's touch split screen, "Facing": two players at
+// either end of a phone or tablet, player 2's view turned 180 degrees so the
+// two face each other). WEB_VIEWPORT_TURN: bit i turns the current
+// configuration's viewport i, with everything drawn in it (the 3D view, its
+// HUD, its minimap). WEB_VIEWPORT_SWAP: two viewports trade places (stacked:
+// player 2 at the top, the far end).
+//
+// The turn is clip space x and y negated, kept in GL_PROJECTION: while
+// sr_viewportTurned the projection carries diag(-1,-1,1,1) on its left. Select
+// adds or takes it away as the state changes (S*S = I), and every place that
+// loads an identity projection puts it back (sr_TurnProjection). A viewport
+// inside a turned one (the HUD's, the minimap's) is mirrored within it first,
+// so it lands where the turned picture puts it. ("Inside": its bottom line
+// starts in the turned one.)
+int sr_webViewportTurn = 0;
+int sr_webViewportSwap = 0;
+static tConfItem<int> sr_webViewportTurnConf( "WEB_VIEWPORT_TURN", sr_webViewportTurn );
+static tConfItem<int> sr_webViewportSwapConf( "WEB_VIEWPORT_SWAP", sr_webViewportSwap );
+#endif
+bool sr_viewportTurned = false;
+
 #ifndef DEDICATED
+// the projection: S * P (S = diag(-1,-1,1,1): rows 0 and 1 negated)
+static void sr_FlipProjection()
+{
+    GLint mode = GL_MODELVIEW;
+    glGetIntegerv( GL_MATRIX_MODE, &mode );
+    ProjMatrix();
+    GLfloat m[16];
+    glGetFloatv( GL_PROJECTION_MATRIX, m );
+    for ( int c = 0; c < 4; ++c )
+    {
+        m[4*c] = -m[4*c];
+        m[4*c+1] = -m[4*c+1];
+    }
+    glLoadMatrixf( m );
+    if ( mode == GL_MODELVIEW )
+        ModelMatrix();
+    else if ( mode == GL_TEXTURE )
+        TexMatrix();
+}
+
+void sr_TurnProjection()
+{
+    if ( sr_viewportTurned && sr_glOut )
+        glScalef( -1, -1, 1 );   // (on an identity projection: S itself)
+}
+
 void rViewport::Select(){
+    REAL l = left, b = bottom, w = width, h = height;
+#ifdef __EMSCRIPTEN__
+    bool turned = false;
+    if ( sr_webViewportTurn )
+    {
+        rViewportConfiguration * conf = rViewportConfiguration::CurrentViewportConfiguration();
+        REAL const e = 1E-4;
+        for ( int i = 0; conf && i < conf->num_viewports && !turned; ++i )
+        {
+            rViewport const * p = conf->Port( i );
+            if ( !p || !( sr_webViewportTurn & ( 1 << i ) ) )
+                continue;
+            // its bottom line starts in p (the HUD's viewport, CorrectAspectBottom,
+            // can be taller than a half-screen p and stick out of its top)
+            REAL cx = l + w * .5;
+            if ( l >= p->left - e && l < p->left + p->width - e &&
+                 b >= p->bottom - e && b < p->bottom + p->height - e &&
+                 cx >= p->left && cx <= p->left + p->width )
+            {
+                turned = true;
+                l = 2 * p->left + p->width - l - w;
+                b = 2 * p->bottom + p->height - b - h;
+            }
+        }
+    }
+    if ( turned != sr_viewportTurned )
+    {
+        sr_viewportTurned = turned;
+        if ( sr_glOut )
+            sr_FlipProjection();
+    }
+#endif
     if (sr_glOut)
-        glViewport (GLsizei(sr_screenWidth*left),
-                    GLsizei(sr_screenHeight*bottom),
-                    GLsizei(sr_screenWidth*width),
-                    GLsizei(sr_screenHeight*height));
+        glViewport (GLsizei(sr_screenWidth*l),
+                    GLsizei(sr_screenHeight*b),
+                    GLsizei(sr_screenWidth*w),
+                    GLsizei(sr_screenHeight*h));
 }
 #endif
 
@@ -159,11 +240,15 @@ rViewportConfiguration::rViewportConfiguration(rViewport *first,
 #ifndef DEDICATED
 void rViewportConfiguration::Select(int i){
     if (i>=0 && i <num_viewports)
-        viewports[i]->Select();
+        Port(i)->Select();
 }
 #endif
 
 rViewport * rViewportConfiguration::Port(int i){
+#ifdef __EMSCRIPTEN__
+    if ( sr_webViewportSwap && num_viewports == 2 && i >= 0 && i < 2 )
+        return viewports[1 - i];
+#endif
     if (i>=0 && i <num_viewports)
         return viewports[i];
     else

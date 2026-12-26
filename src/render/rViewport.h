@@ -76,6 +76,14 @@ extern int      sr_viewportBelongsToPlayer[MAX_VIEWPORTS];
 extern int  s_newViewportBelongsToPlayer[MAX_VIEWPORTS];
 
 
+// the web page's turned viewports (rViewport.cpp, WEB_VIEWPORT_TURN): true
+// while the selected viewport is drawn turned 180 degrees
+extern bool sr_viewportTurned;
+#ifndef DEDICATED
+// after loading an identity GL_PROJECTION: the turn back on, if it is on
+void sr_TurnProjection();
+#endif
+
 class rViewportConfiguration{
     rViewport *viewports[MAX_VIEWPORTS];
 public:
