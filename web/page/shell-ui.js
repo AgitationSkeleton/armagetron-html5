@@ -242,8 +242,8 @@ var AAShellUI = (function () {
   // menus, with nothing written over it (no HUD, names over the cycles, chat, kill
   // feed or minimap). The arena changes every BACKDROP_TURN ms (from the next round).
   var BACKDROP = SCREENSAVER.concat(['SP_NUM_AIS 4', 'SPECTATOR_HIDE_TEXT 1', 'FADEOUT_NAME_DELAY 0', 'MINIMAP 0',
-                                     'SPECTATOR_AUTO_CAMERA 1']);
-  var BACKDROP_UNDO = ['FADEOUT_NAME_DELAY 5'];      // config/settings_visual.cfg; settingLines() has the rest
+                                     'SPECTATOR_AUTO_CAMERA 1', 'WEB_QUIET_CONSOLE 1']);
+  var BACKDROP_UNDO = ['FADEOUT_NAME_DELAY 5', 'WEB_QUIET_CONSOLE 0'];      // config/settings_visual.cfg; settingLines() has the rest
   var BACKDROP_TURN = 75000;
   var BACKDROP_SCREENS = { main: 1, settings: 1, split: 1, local: 1, arena: 1, online: 1, host: 1, find: 1, room: 1, scores: 1,
                            joincode: 1, password: 1, servers: 1 };
@@ -416,7 +416,9 @@ var AAShellUI = (function () {
       } else {
         lines.push('VIEWPORT_CONF 0');
         lines = lines.concat(keyLines(1));
-        lines.push('SPECTATOR_MODE_1 0');
+        // a watcher stays one: settings applied during the screensaver or the title
+        // screen's match must not put player 1 into it at the next round
+        lines.push('SPECTATOR_MODE_1 ' + (saver || backdrop ? 1 : 0));
       }
       // the mouse: middle button first/third person, the wheel camera distance
       var mk = Module['_aa_web_mouse_key'];
@@ -427,6 +429,11 @@ var AAShellUI = (function () {
       }
       lines = lines.concat(mapLines());
       lines.push('FILM_MUSIC_CUES ' + (get('cues', 'on') === 'on' ? 1 : 0));
+      // the camera moves around a wall in its way instead of flattening it: after a
+      // crash the watching camera (not the smart one, which never lowers walls)
+      // flattened arena walls, and they looked gone
+      lines.push('CAMERA_VISIBILITY_LOWER_WALL 0');
+      lines.push('WEB_QUIET_CONSOLE ' + (backdrop ? 1 : 0));   // (BACKDROP; saved, so always set)
       lines.push('CONSOLE_LADDER_LOG 1');      // (the score board reads kills and deaths from it)
       lines.push('SPECTATOR_AUTO_CAMERA ' + (get('autocam', 'auto') === 'auto' ? 1 : 0),
                  'SPECTATOR_HIDE_TEXT ' + (get('spectext', 'hide') === 'hide' ? 1 : 0));

@@ -1723,9 +1723,14 @@
     }
     // THE SECOND AND LAST SIZING, from startGame() and nowhere else (M9). The
     // decision first, then the size, in the order the comments above argue.
+    // shapeGameboy: the layout the backing store was shaped for, the one the
+    // game is stuck with until the page loads again (Settings > Touch > Layout
+    // reloads when it changes the shape, "SETTINGS > TOUCH, LIVE" below).
+    let shapeGameboy = null;
     const relayoutBeforeMain = () => {
       applyLayoutDecision('before main');
       sizeCanvas('before main');
+      shapeGameboy = gameboy;
     };
     // ---- PHASE 3: TOUCH INPUT ------------------------------------------
     //
@@ -1925,15 +1930,17 @@
       // tap is Enter unless the player is driving; before main() and on any
       // failure the answer is "not driving". When driving starts or stops,
       // every held key is let go (touch-input.js says why that is a bug fix).
-      let lastCtx = -1;
+      // Keyed on the bits AND driving: game.context() keeps driving on after a
+      // crash until a menu or the end of the game, which the bits alone don't show.
+      let lastCtx = -1, wasDriving = false;
       const applyContext = (state) => {
         const c = state.context;
-        const ctx = c.raw;
+        const ctx = c.raw + (c.driving ? 'd' : '');
         if (ctx === lastCtx) return;
-        const wasDriving = lastCtx >= 0 && AAGame.readContext(lastCtx).driving;
         lastCtx = ctx;
         const driving = c.driving;
         if (driving !== wasDriving) touchInput.releaseAll('input context changed');
+        wasDriving = driving;
         touchEl.classList.toggle('aa-driving', driving);
         // One machine-readable line per transition, so the touch gate can
         // assert the state the game was in rather than inferring it from a
@@ -2031,7 +2038,32 @@
       // size and opacity through <html>'s classes and properties
       // (AATouchPrefs.apply), on/off by hiding the layer, the layout by
       // deciding again.
+      //
+      // A NEW LAYOUT NEEDS A NEW PICTURE SHAPE, and the game reads the shape
+      // once at main() (sizeCanvas). The phone turns at once (holdOrientation),
+      // but the picture kept the old shape until the app was closed and opened
+      // again. So: wait for the turn (up to 2.5 s), and if the layout now
+      // wants the other shape, load the page again -- at the menus, or as
+      // soon as the game is left.
+      let reshapeTimer = null;
+      const reshapeAfterTurn = () => {
+        clearTimeout(reshapeTimer);
+        const want = layoutParam(), since = Date.now();
+        const step = () => {
+          const turned = want === 'portrait' ? viewportIsPortrait()
+                       : want === 'landscape' ? !viewportIsPortrait() : true;
+          if (!turned && Date.now() - since < 2500) { reshapeTimer = setTimeout(step, 100); return; }
+          applyLayoutDecision('touch settings');
+          if (shapeGameboy === null || decideGameboy() === shapeGameboy) return;
+          const atMenus = !(window.AA_SHELL && window.AA_SHELL.state) || window.AA_SHELL.state() <= 1;
+          if (!atMenus) { reshapeTimer = setTimeout(step, 1000); return; }
+          console.log('[DISPLAY] the layout changed the picture shape: loading the page again');
+          location.reload();
+        };
+        reshapeTimer = setTimeout(step, 150);
+      };
       window.addEventListener('aa-touchprefs', () => {
+        const oldLayout = touchPrefs.orient, oldOn = touchOn;
         touchPrefs = AATouchPrefs.load(window.localStorage);
         AATouchPrefs.apply(document.documentElement, touchPrefs);
         const on = decideTouch().on;
@@ -2043,6 +2075,7 @@
         }
         applyLayoutDecision('touch settings');
         holdOrientation();
+        if (touchPrefs.orient !== oldLayout || touchOn !== oldOn) reshapeAfterTurn();
         console.log('[TOUCH] settings ' + JSON.stringify(touchPrefs));
       });
     }

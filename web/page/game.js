@@ -63,6 +63,14 @@ var AAGame = (function () {
     // game that is not running yet. 0 / false / 'none' are the honest answers
     // then.
     var started = false;
+    // IN A ROUND, ALIVE OR NOT. Once a cycle of ours has been alive in this
+    // game, the round's controls stay until a menu comes up or the game ends
+    // (aa_web_shell_state below 2). Dying used to drop the touch layer back to
+    // its menu face: the pad swapped and a tap on the picture became Enter,
+    // which in a round is CHAT, so a tap after a crash opened the "Say:" line
+    // and the phone keyboard (phone report, 2026-12-25). The welcome message
+    // and the first frames of a game come before any cycle, so they keep Enter.
+    var played = false;
     var exported = function (name) {
       var M = env.module();
       var f = M && M['_' + name];
@@ -101,7 +109,14 @@ var AAGame = (function () {
       // safe side of a failure: a tap that confirms nothing during a round
       // costs a tap, while a tap that TURNS the player inside a menu changes
       // a setting they never chose.
-      context: function () { return readContext(ask('aa_web_input_context', 0)); },
+      context: function () {
+        var c = readContext(ask('aa_web_input_context', 0));
+        if (c.cycle) played = true;
+        else if (played && (ask('aa_web_shell_state', 0) | 0) < 2) played = false;
+        c.played = played;
+        c.driving = !c.menu && (c.cycle || played);
+        return c;
+      },
       // The highlighted menu item: 'none', 'text' or 'password'
       // (aa_web_text_selected: 0, 1, 2).
       textField: function () {

@@ -4862,9 +4862,18 @@ static tSettingItem< bool > sg_showOwnName( "SHOW_OWN_NAME", showOwnName );
 static tSettingItem< REAL > sg_fadeOutNameAfter( "FADEOUT_NAME_DELAY", fadeOutNameAfter );
 
 
+#if defined(__EMSCRIPTEN__) && !defined(DEDICATED)
+extern double sr_webQuietUntil;   // src/render/rConsoleGraph.cpp: a spectator watching quietly
+#endif
 void gCycle::RenderName( const eCamera* cam ) {
     if ( !this->Player() )
         return;
+#if defined(__EMSCRIPTEN__) && !defined(DEDICATED)
+    // Settings > Spectator text: Hidden covers the names over the cycles too
+    // (SPECTATOR_HIDE_TEXT keeps sr_webQuietUntil ahead of the clock, eCamera.cpp)
+    if ( tSysTimeFloat() < sr_webQuietUntil )
+        return;
+#endif
 
     float modelviewMatrix[16], projectionMatrix[16];
     float x, y, z, w;

@@ -34,9 +34,23 @@ test('context: the two bits and the driving policy', () => {
   for (const [raw, want] of cases) {
     const { game } = fakeGame({ aa_web_input_context: raw });
     game.markStarted();
-    assert.deepEqual({ ...game.context() }, { raw, ...want }, 'raw ' + raw);
+    assert.deepEqual({ ...game.context() }, { raw, ...want, played: (raw & 2) !== 0 }, 'raw ' + raw);
     assert.deepEqual({ ...AAGame.readContext(raw) }, { raw, ...want });
   }
+});
+
+test('context: after a crash the round keeps steering until a menu or the end of the game', () => {
+  let ctx = 0, shell = 2;
+  const Module = { _aa_web_input_context: () => ctx, _aa_web_shell_state: () => shell };
+  const game = AAGame.create({ module: () => Module, send: () => {} });
+  game.markStarted();
+  assert.equal(game.context().driving, false, 'the welcome message, before any cycle: Enter');
+  ctx = 2; assert.equal(game.context().driving, true, 'alive');
+  ctx = 0; assert.equal(game.context().driving, true, 'crashed: still the round controls, a tap is not Enter (chat)');
+  ctx = 1; assert.equal(game.context().driving, false, 'the in-game menu: Enter');
+  ctx = 0; assert.equal(game.context().driving, true, 'menu closed, still dead: the round controls again');
+  shell = 1; assert.equal(game.context().driving, false, 'the game ended: Enter again');
+  shell = 2; assert.equal(game.context().driving, false, 'a new game: Enter until a cycle is ours');
 });
 
 test('before main() nothing is called and every answer is the safe one', () => {

@@ -53,6 +53,12 @@ static bool sr_alreadyDisplayed = false;
 // Armagetron_HTML5: while a spectator watches (SPECTATOR_HIDE_TEXT, eCamera.cpp
 // keeps this ahead of the clock), the chat, kill feed and winner text stay hidden.
 double sr_webQuietUntil = 0;
+// WEB_QUIET_CONSOLE 1: no console text on screen at all, forced or not. The page
+// sets it for the title screen's match (web/page/shell-ui.js, BACKDROP): its
+// loading lines were drawn behind the menus before the spectator camera (and
+// with it SPECTATOR_HIDE_TEXT) was running.
+static bool sr_webQuietConsole = false;
+static tConfItem<bool> sr_webQuietConsoleConf( "WEB_QUIET_CONSOLE", sr_webQuietConsole );
 #endif
 
 static void sr_ConsolePerFrame(){
@@ -157,7 +163,7 @@ void rConsole::Render(){
     if (sr_screen){
         Time=tSysTimeFloat();
 #if defined(__EMSCRIPTEN__) && !defined(DEDICATED)
-        bool const quiet = Time < sr_webQuietUntil && !rForceTextCallback::ForceText();
+        bool const quiet = sr_webQuietConsole || ( Time < sr_webQuietUntil && !rForceTextCallback::ForceText() );
 #else
         bool const quiet = false;
 #endif
