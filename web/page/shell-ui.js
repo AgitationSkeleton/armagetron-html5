@@ -1110,6 +1110,20 @@ var AAShellUI = (function () {
       [3, 5, 10, 20, 30, 0].forEach(function (n) { $('h5room-time').add(new Option(n ? n + ' min' : 'None', n)); });
       [5, 10, 25, 50, 100, 0].forEach(function (n) { $('h5room-score').add(new Option(n ? String(n) : 'None', n)); });
     };
+    // The address bar shows the room's link (?room=CODE) while this page is in a room, so the
+    // address itself can be shared; gone again when it leaves. Not in the apps (no address bar).
+    var showAddress = function (code) {
+      try {
+        if (!/^https?:$/.test(location.protocol) ||
+            (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) return;
+        var q = new URLSearchParams(location.search);
+        q.delete('join');
+        if (code) q.set('room', code); else q.delete('room');
+        var qs = q.toString();
+        var want = location.pathname + (qs ? '?' + qs : '') + location.hash;
+        if (want !== location.pathname + location.search + location.hash) history.replaceState(history.state, '', want);
+      } catch (e) { /* an old browser: the address just stays */ }
+    };
     var meIn = function (room) { return room && room.view ? (room.view.members || []).filter(function (m) { return m.id === room.you; })[0] : null; };
     var enterRoom = function (code, password) {
       if (on.room) on.room.close();
@@ -1122,7 +1136,7 @@ var AAShellUI = (function () {
       show('room');
       var room = Online.connect(code, { name: myName(), color: myColor(), password: password });
       on.room = room;
-      room.on('welcome', function () { drawRoom(); chatLine('<span class="h5-note">You are in room ' + esc(code) + '.</span>'); })
+      room.on('welcome', function () { if (on.room === room) showAddress((room.view && room.view.code) || code); drawRoom(); chatLine('<span class="h5-note">You are in room ' + esc(code) + '.</span>'); })
         .on('room', function () { drawRoom(); followRoom(); })
         .on('chat', function (m) { chatLine('<b>' + esc(m.name) + ':</b> ' + esc(m.text)); })
         .on('notice', function (m) { chatLine('<span class="h5-note">' + esc(m.text) + '</span>'); })
@@ -1137,6 +1151,7 @@ var AAShellUI = (function () {
         .on('closed', function (num) {
           if (on.room !== room) return;
           on.room = null;
+          showAddress(null);
           stopRoster();
           if (on.inGame) { on.inGame = false; call('aa_web_shell_leave', [], []); }
           if (num === 4001) { show('online'); askPassword(code, password ? 'Wrong password.' : ''); return; }
@@ -1217,6 +1232,7 @@ var AAShellUI = (function () {
     var leaveRoom = function () {
       var room = on.room;
       on.room = null;
+      showAddress(null);
       stopRoster();
       if (room) room.close();
       if (on.inGame) { on.inGame = false; call('aa_web_shell_leave', [], []); }
@@ -1384,7 +1400,10 @@ var AAShellUI = (function () {
       }).catch(function (e) { onStatus('h5scores-status', e.message, true); });
     };
     // ?room=CODE: straight into that room once the game is ready
-    var linkRoom = Online && Online.cleanCode(params.get('room'));
+    // (?join=CODE too, ShareDoom's form). Gone from the address until the room lets us in:
+    // showAddress puts it back then, and a refused join leaves a clean address.
+    var linkRoom = Online && Online.cleanCode(params.get('room') || params.get('join'));
+    if (linkRoom) showAddress(null);
 
     // ---- the keyboard ------------------------------------------------------------
     var focusables = function () {
