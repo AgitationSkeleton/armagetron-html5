@@ -3,7 +3,7 @@
 #     Linux AppImage + deb;
 #   - the Android app (app/mobile, Capacitor): an .apk, signed with the release key when the
 #     repository has it;
-# and they go up on a GitHub release whose notes are release-notes.md followed by how to install.
+# and they go up on a GitHub release whose notes are this version's section of release-notes.md, then how to install.
 #
 # Secrets (repository settings, optional): ARMAGETRON_KEYSTORE_BASE64, ARMAGETRON_KEYSTORE_PASSWORD,
 # ARMAGETRON_KEY_ALIAS, ARMAGETRON_KEY_PASSWORD. Without them the APK is a debug build.
@@ -84,7 +84,15 @@ jobs:
         run: |
           t="${{ steps.v.outputs.tag }}"; v="${{ steps.v.outputs.version }}"
           {
-            if [ -f release-notes.md ]; then cat release-notes.md; echo; fi
+            # Only this version's section of release-notes.md ("## 0.4.6" up to the next "## ").
+            if [ -f release-notes.md ]; then
+              awk -v v="$v" '/^## /{on=($2==v); next} on' release-notes.md > "$RUNNER_TEMP/section.md"
+              if grep -q '[^[:space:]]' "$RUNNER_TEMP/section.md"; then
+                echo "## What's new in $v"; cat "$RUNNER_TEMP/section.md"; echo
+              else
+                echo "::warning::release-notes.md has no '## $v' section"
+              fi
+            fi
             echo "## Installing"
             echo
             echo "The same game as the website, https://tron.viosarcade.xyz, at this version."
