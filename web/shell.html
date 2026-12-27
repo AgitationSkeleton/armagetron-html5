@@ -609,17 +609,14 @@
     .aa-seat-pause { position:absolute; left:2%; top:2%; width:2.6em; height:2.6em; border-radius:50%;
                      border:1px solid rgba(160,220,255,.45); background:rgba(0,0,0,.4); color:#cfefff;
                      font:700 13px/1 system-ui, sans-serif; touch-action:manipulation; }
-    /* split screen: the match in two columns, then one row per player */
+    /* split screen, as ShareDoom's: players, each player's controller, name and colour, the match, the views */
     #h5shell .h5-screen[data-name="split"] { width:min(860px, 100%); }
     #h5shell .h5-sp-match { grid-template-columns:1fr 1fr; }
     #h5shell .h5-sp-match label { margin:4px 0; max-width:none; }
     #h5shell .h5-sp-match label[hidden] { display:none; }
-    #h5shell .h5-sp-row { display:grid; grid-template-columns:2.4em 2fr 1fr 1fr 1fr; gap:8px;
-                          align-items:center; margin:6px 0; }
-    #h5shell .h5-sp-row[hidden] { display:none; }
-    #h5shell .h5-sp-row b { color:#fff; }
-    #h5shell .h5-sp-head { margin-top:14px; color:#6f8fa8; font-size:13px; }
-    #h5shell .h5-sp-row input, #h5shell .h5-sp-row select { width:100%; box-sizing:border-box; }
+    #h5shell .h5-sp-player[hidden], #h5shell #h5sp-views[hidden] { display:none; }
+    #h5shell .h5-sp-match input { box-sizing:border-box; }
+    #h5shell .h5-sp-h { margin:16px 0 2px; color:#6f8fa8; font-size:13px; letter-spacing:.14em; font-weight:600; }
     /* local games: the lists of games to join; Bluetooth only in the Android app */
     #h5shell .h5-screen[data-name="local"] { width:min(860px, 100%); }
     #h5shell .h5-lan-list { display:flex; flex-direction:column; gap:6px; max-width:520px; margin:6px auto; }
@@ -948,6 +945,10 @@
       <h2 class="h5-title">SPLIT SCREEN</h2>
       <div class="h5-grid h5-sp-match">
         <label>Players <select id="h5sp-n" class="h5-focus"></select></label>
+      </div>
+      <div id="h5sp-rows"></div>
+      <h3 class="h5-sp-h">MATCH</h3>
+      <div class="h5-grid h5-sp-match">
         <label>Mode <select id="h5sp-mode"></select></label>
         <label>Bots <select id="h5sp-bots"></select></label>
         <label>Teams <select id="h5sp-teams"></select></label>
@@ -956,11 +957,15 @@
         <label>Rounds <select id="h5sp-rounds"></select></label>
         <label>Arena <select id="h5sp-arena"></select></label>
         <label>Arena size <select id="h5sp-size"></select></label>
-        <label>Seats <select id="h5sp-seats"></select></label>
-        <label>Orientation <select id="h5sp-orient"></select></label>
       </div>
-      <div class="h5-sp-row h5-sp-head"><b></b><span>Name</span><span>Colour</span><span>Controls</span><span>Gamepad</span></div>
-      <div id="h5sp-rows"></div>
+      <div id="h5sp-views">
+        <h3 class="h5-sp-h">VIEWS</h3>
+        <div class="h5-grid h5-sp-match">
+          <label>Two views <select id="h5sp-side"></select></label>
+          <label>Seats <select id="h5sp-seats"></select></label>
+          <label>Orientation <select id="h5sp-orient"></select></label>
+        </div>
+      </div>
       <p class="h5-status" id="h5spstatus"></p>
       <div class="h5-row"><button data-act="split-start">START</button><button data-act="split-back">BACK</button></div>
     </div>

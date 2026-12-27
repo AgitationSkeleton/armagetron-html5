@@ -82,3 +82,18 @@ test('touch: a player\'s controls, never a shared-keys problem; facing turns pla
   assert.ok(L3.includes('WEB_VIEWPORT_TURN 0'));
   assert.equal(S2.splitConfig({ seats: 'sideways', orient: 'diagonal' }).seats, 'facing');
 });
+
+test('two views: side by side or top and bottom; touch Portrait stacks whatever Two views says', () => {
+  const T = loadPageModule('web/page/touch-seats.js', 'AATouchSeats');
+  const S2 = loadPageModule('web/page/shell-ui.js', 'AAShellUI', {
+    location: { search: '?bridge=ws://127.0.0.1:8010', hostname: 'localhost', pathname: '/' },
+    URLSearchParams, window: {}, AATouchSeats: T,
+  });
+  assert.equal(S2.splitConfig({}).side, 'side');
+  assert.ok(S2.splitLines(S2.splitConfig({ n: 2, side: 'stack', p: [{ keys: 'wasd' }, { keys: 'arrows' }] })).includes('VIEWPORT_CONF 1'));
+  assert.ok(S2.splitLines(S2.splitConfig({ n: 2, side: 'side', p: [{ keys: 'wasd' }, { keys: 'arrows' }] })).includes('VIEWPORT_CONF 2'));
+  const up = S2.splitLines(S2.splitConfig({ n: 2, side: 'side', orient: 'portrait', seats: 'same', p: [{ keys: 'touch' }, { keys: 'touch' }] }));
+  assert.ok(up.includes('VIEWPORT_CONF 1'));
+  const land = S2.splitLines(S2.splitConfig({ n: 2, side: 'stack', orient: 'landscape', seats: 'same', p: [{ keys: 'touch' }, { keys: 'touch' }] }));
+  assert.ok(land.includes('VIEWPORT_CONF 1'), 'Landscape: as Two views says');
+});

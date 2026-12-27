@@ -135,9 +135,9 @@ var AAShellUI = (function () {
   var SPLIT_CHOICES = { n: [2, 3, 4], mode: ['deathmatch', 'rounds'], bots: [0, 1, 2, 3, 4, 6, 8],
                         teams: ['ffa', 'coop'], time: [3, 5, 10, 20, 0], kills: [10, 25, 50, 0], rounds: [5, 10, 20],
                         arena: ARENA_IDS, size: ARENA_SIZES,
-                        seats: ['facing', 'same'], orient: ['auto', 'portrait', 'landscape'] };
+                        side: ['side', 'stack'], seats: ['facing', 'same'], orient: ['auto', 'portrait', 'landscape'] };
   var SPLIT_DEFAULT = { n: 2, mode: 'deathmatch', bots: 2, teams: 'ffa', time: 5, kills: 25, rounds: 10,
-                        arena: 'grid', size: 'medium', seats: 'facing', orient: 'auto' };
+                        arena: 'grid', size: 'medium', side: 'side', seats: 'facing', orient: 'auto' };
   // A saved (or half-saved, or edited) setup made whole: every value one of the choices.
   var splitConfig = function (raw) {
     raw = raw || {};
@@ -201,7 +201,11 @@ var AAShellUI = (function () {
     if (typeof AATouchSeats === 'undefined') {
       return { conf: VIEWPORTS[c.n], swap: 0, turn: 0, views: [] };
     }
-    return AATouchSeats.layout(c.n, two ? c.orient : 'auto', two && c.seats === 'facing', w, h);
+    // (as ShareDoom: Two views says; with touch, Portrait is one above the other, Landscape
+    // as Two views says, Auto as the screen is held now)
+    var held = typeof window !== 'undefined' && window.innerHeight > window.innerWidth;
+    var stack = c.side === 'stack' || (two && (c.orient === 'portrait' || (c.orient === 'auto' && held)));
+    return AATouchSeats.layout(c.n, stack ? 'portrait' : 'landscape', two && c.seats === 'facing', w, h);
   };
   var splitLines = function (c) {
     var lay = splitLayout(c);
@@ -496,9 +500,10 @@ var AAShellUI = (function () {
       mode: { deathmatch: 'Deathmatch (respawn)', rounds: 'Rounds (last one standing)' },
       teams: { ffa: 'Free for all', coop: 'Players vs bots' },
     };
-    var SPLIT_FIELDS = ['n', 'mode', 'bots', 'teams', 'time', 'kills', 'rounds', 'arena', 'size', 'seats', 'orient'];
-    SPLIT_LABELS.seats = { facing: 'Facing (player 2 at the far end)', same: 'Same way' };
-    SPLIT_LABELS.orient = { auto: 'Auto', portrait: 'Portrait (one above the other)', landscape: 'Landscape (side by side)' };
+    var SPLIT_FIELDS = ['n', 'mode', 'bots', 'teams', 'time', 'kills', 'rounds', 'arena', 'size', 'side', 'seats', 'orient'];
+    SPLIT_LABELS.side = { side: 'Side by side', stack: 'Top and bottom' };
+    SPLIT_LABELS.seats = { facing: 'Facing', same: 'Same way' };
+    SPLIT_LABELS.orient = { auto: 'Auto', portrait: 'Portrait', landscape: 'Landscape' };
     // a touch screen: Touch screen is a player's choice of controls
     var touchScreen = function () {
       return document.documentElement.classList.contains('aa-touchcap') ||
@@ -517,17 +522,51 @@ var AAShellUI = (function () {
       var sel = $(id);
       if (!sel.options.length) SPLIT_CHOICES[key].forEach(function (v) { sel.add(new Option(label(v), v)); });
     };
+    // ---- the screen, as ShareDoom's: how many players; each player's controller, name
+    // and colour; the match; then how two views sit. A controller is one thing: a
+    // keyboard layout, a gamepad or the touch screen (stored as keys + pad).
+    var GAMEPAD_IDS = ['pad1', 'pad2', 'pad3', 'pad4'];
+    var controllerOf = function (q) {
+      if (q.keys === 'touch') return 'touch';
+      if (q.keys !== 'none' && LAYOUTS[q.keys]) return q.keys;
+      return q.pad ? 'pad' + q.pad : 'wasd';
+    };
+    var controllerSet = function (q, v) {
+      if (/^pad[1-4]$/.test(v)) { q.keys = 'none'; q.pad = +v.slice(3); }
+      else { q.keys = v; q.pad = 0; }
+    };
+    var controllerOptions = function (sel, current) {
+      var pads = connectedPads();
+      var label = function (v) {
+        if (v === 'touch') return 'Touch screen';
+        if (/^pad/.test(v)) {
+          var k = +v.slice(3) - 1;
+          return 'Gamepad ' + (k + 1) + (pads.some(function (p) { return p.index === k; }) ? '' : ' (none)');
+        }
+        return 'Keyboard: ' + LAYOUT_NAMES[v];
+      };
+      var keys = SPLIT_KEYS.slice(), list;
+      // (on a touch screen the touch screen first; keyboards everywhere, a phone can have one)
+      if (touchScreen()) list = ['touch'].concat(GAMEPAD_IDS, keys);
+      else list = keys.concat(GAMEPAD_IDS, current === 'touch' ? ['touch'] : []);
+      sel.innerHTML = '';
+      list.forEach(function (v) { sel.add(new Option(label(v), v)); });
+      sel.value = current;
+    };
     var fillSplit = function () {
-      // a touch screen with no gamepad, the setup never saved: players 1 and 2 on touch to begin with
-      if (touchScreen() && !connectedPads().length && get('split', '') === '') {
-        var first = splitCfg();
-        first.p[0].keys = 'touch';
-        first.p[1].keys = 'touch';
-        first.p[0].pad = first.p[1].pad = 0;
+      // never saved: the gamepads plugged in first, then the touch screen (on one), else
+      // the keyboard layouts
+      if (get('split', '') === '') {
+        var first = splitCfg(), pads = connectedPads().length;
+        first.p.forEach(function (q, i) {
+          if (i < pads) controllerSet(q, GAMEPAD_IDS[i]);
+          else if (touchScreen()) controllerSet(q, 'touch');
+          else controllerSet(q, SPLIT_KEYS[i - pads] || 'none');
+        });
         put('split', JSON.stringify(first));
       }
       var c = splitCfg();
-      fillChoice('h5sp-n', 'n', String);
+      fillChoice('h5sp-n', 'n', function (v) { return v + ' players'; });
       fillChoice('h5sp-mode', 'mode', function (v) { return SPLIT_LABELS.mode[v]; });
       fillChoice('h5sp-bots', 'bots', String);
       fillChoice('h5sp-teams', 'teams', function (v) { return SPLIT_LABELS.teams[v]; });
@@ -536,55 +575,59 @@ var AAShellUI = (function () {
       fillChoice('h5sp-rounds', 'rounds', String);
       fillChoice('h5sp-arena', 'arena', arenaName);
       fillChoice('h5sp-size', 'size', function (v) { return Arenas ? Arenas.SIZE_NAMES[v] : v; });
+      fillChoice('h5sp-side', 'side', function (v) { return SPLIT_LABELS.side[v]; });
       fillChoice('h5sp-seats', 'seats', function (v) { return SPLIT_LABELS.seats[v]; });
       fillChoice('h5sp-orient', 'orient', function (v) { return SPLIT_LABELS.orient[v]; });
       SPLIT_FIELDS.forEach(function (k) { $('h5sp-' + k).value = String(c[k]); });
       var rows = $('h5sp-rows');
       if (!rows.children.length) {
         for (var i = 1; i <= 4; i++) {
-          var row = document.createElement('div');
-          row.className = 'h5-sp-row';
-          row.dataset.p = i;
-          row.innerHTML = '<b>P' + i + '</b>' +
-            '<input id="h5sp-name-' + i + '" type="text" maxlength="16" spellcheck="false" autocomplete="off" aria-label="Player ' + i + ' name">' +
-            '<select id="h5sp-color-' + i + '" aria-label="Player ' + i + ' colour"></select>' +
-            '<select id="h5sp-keys-' + i + '" aria-label="Player ' + i + ' keys"></select>' +
-            '<select id="h5sp-pad-' + i + '" aria-label="Player ' + i + ' gamepad"></select>';
-          rows.appendChild(row);
-          var cs = $('h5sp-color-' + i), ks = $('h5sp-keys-' + i), ps = $('h5sp-pad-' + i);
+          var block = document.createElement('div');
+          block.className = 'h5-sp-player';
+          block.dataset.p = i;
+          block.innerHTML = '<h3 class="h5-sp-h">PLAYER ' + i + '</h3><div class="h5-grid h5-sp-match">' +
+            '<label>Controller <select id="h5sp-ctl-' + i + '"></select></label>' +
+            '<label>Name <input id="h5sp-name-' + i + '" type="text" maxlength="16" spellcheck="false" autocomplete="off"></label>' +
+            '<label>Colour <select id="h5sp-color-' + i + '"></select></label></div>';
+          rows.appendChild(block);
+          var cs = $('h5sp-color-' + i);
           COLORS.forEach(function (col, j) { cs.add(new Option(col[0], j)); });
-          SPLIT_KEYS.concat('touch', 'none').forEach(function (k) { ks.add(new Option(LAYOUT_NAMES[k], k)); });
-          ks.addEventListener('change', splitShowRows);
-          [1, 2, 3, 4, 0].forEach(function (n) { ps.add(new Option(n ? 'Pad ' + n : 'None', n)); });
+          $('h5sp-ctl-' + i).addEventListener('change', splitShowRows);
         }
       }
-      var tOk = touchScreen();
       for (var p = 1; p <= 4; p++) {
         var q = c.p[p - 1];
-        $('h5sp-keys-' + p).querySelector('option[value="touch"]').hidden = !tOk && q.keys !== 'touch';
+        controllerOptions($('h5sp-ctl-' + p), controllerOf(q));
         $('h5sp-name-' + p).value = q.name;
         $('h5sp-color-' + p).value = String(q.color);
-        $('h5sp-keys-' + p).value = q.keys;
-        $('h5sp-pad-' + p).value = String(q.pad);
       }
       splitShowRows();
       $('h5spstatus').textContent = '';
     };
+    // (a gamepad plugged in or out while the screen is up: its "(none)" comes and goes)
+    ['gamepadconnected', 'gamepaddisconnected'].forEach(function (ev) {
+      window.addEventListener(ev, function () {
+        if (screen !== 'split') return;
+        for (var p = 1; p <= 4; p++) { var sel = $('h5sp-ctl-' + p); controllerOptions(sel, sel.value); }
+      });
+    });
     var splitShowRows = function () {
       var n = +$('h5sp-n').value, dm = $('h5sp-mode').value === 'deathmatch';
       Array.prototype.forEach.call($('h5sp-rows').children, function (r) { r.hidden = +r.dataset.p > n; });
       $('h5sp-kills').closest('label').hidden = !dm;
       $('h5sp-rounds').closest('label').hidden = dm;
-      var two = n === 2 && ($('h5sp-keys-1').value === 'touch' || $('h5sp-keys-2').value === 'touch');
-      $('h5sp-seats').closest('label').hidden = !two;
-      $('h5sp-orient').closest('label').hidden = !two;
+      var two = n === 2, touch2 = two && ($('h5sp-ctl-1').value === 'touch' || $('h5sp-ctl-2').value === 'touch');
+      $('h5sp-views').hidden = !two;
+      $('h5sp-seats').closest('label').hidden = !touch2;
+      $('h5sp-orient').closest('label').hidden = !touch2;
     };
     var readSplit = function () {
       var raw = {};
       SPLIT_FIELDS.forEach(function (k) { raw[k] = $('h5sp-' + k).value; });
       raw.p = [1, 2, 3, 4].map(function (i) {
-        return { name: $('h5sp-name-' + i).value, color: $('h5sp-color-' + i).value,
-                 keys: $('h5sp-keys-' + i).value, pad: $('h5sp-pad-' + i).value };
+        var q = { name: $('h5sp-name-' + i).value, color: $('h5sp-color-' + i).value };
+        controllerSet(q, $('h5sp-ctl-' + i).value);
+        return q;
       });
       var c = splitConfig(raw);
       // player 1's name and colour are the Settings ones
@@ -608,8 +651,8 @@ var AAShellUI = (function () {
       // between two players must not turn round), where it can be
       if (splitTouch(c) && window.AA_HOLD_ORIENTATION) {
         var lay = splitLayout(c);
-        window.AA_HOLD_ORIENTATION(c.n === 2 ? (lay.conf === 1 ? 'portrait' : 'landscape')
-                                             : (window.innerHeight > window.innerWidth ? 'portrait' : 'landscape'));
+        window.AA_HOLD_ORIENTATION(c.n === 2 && c.orient !== 'auto' ? c.orient
+                                   : (window.innerHeight > window.innerWidth ? 'portrait' : 'landscape'));
       }
       config(settingLines());
       config(splitMatchLines(c));
