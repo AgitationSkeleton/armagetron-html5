@@ -36,7 +36,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 eSensor::eSensor(eGameObject *o,const eCoord &start,const eCoord &d)
         :eStackGameObject(o->grid, start,d,o->currentFace)
-        ,hit(1000),ehit(NULL),lr(0), owned(o) , inverseSpeed_(0)
+        ,hit(1000),ehit(NULL),lr(0),
+#ifdef AA_WEB_CLIENT
+        finished_(false),
+#endif
+        owned(o) , inverseSpeed_(0)
 {
     if (owned)
     {
@@ -85,7 +89,11 @@ void eSensor::PassEdge(const eWall *w,REAL time,REAL a,int){
     ehit=e;
     before_hit=collPos-dir*.000001;
 
+#ifdef AA_WEB_CLIENT
+    finished_ = true;
+#else
     throw eSensorFinished();
+#endif
 }
 
 //void eSensor::PassEdge(eEdge *e,REAL time,REAL a,int recursion){
@@ -130,6 +138,11 @@ void eSensor::detect(REAL range){
     }
     */
 
+#ifdef AA_WEB_CLIENT
+    finished_ = false;
+    Move(pos+dir*range,0,range);
+    finished_ = false;
+#else
     try
     {
         Move(pos+dir*range,0,range);
@@ -137,6 +150,7 @@ void eSensor::detect(REAL range){
     catch( eSensorFinished & e )
     {
     }
+#endif
 
 #ifdef DEBUGLINE
     if (hit < range)

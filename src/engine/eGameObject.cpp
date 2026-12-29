@@ -376,6 +376,13 @@ rerun:
 #endif
 
 #define TIME( ratio ) ( startTime+(endTime-startTime)*( ratio ) )
+// A sensor that has stopped at its wall leaves Move() here, as its
+// eSensorFinished throw did (eGameObject::MoveStopped).
+#ifdef AA_WEB_CLIENT
+#define SE_RETURN_IF_STOPPED if ( MoveStopped() ) return
+#else
+#define SE_RETURN_IF_STOPPED do {} while (0)
+#endif
 
             if (best)
             {
@@ -384,6 +391,7 @@ rerun:
                 {
                     eTempEdgePassing const & passing = (*currentTempCollision).second;
                     PassEdge( passing.wall, TIME( (*currentTempCollision).first ), passing.ratio, 0 );
+                    SE_RETURN_IF_STOPPED;
                     ++ currentTempCollision;
                 }
 
@@ -395,7 +403,10 @@ rerun:
                 // leave this face (through a wall)
                 eWall*     w     = best->GetWall();
                 if (w)
+                {
                     PassEdge(w,time,bestRRatio,0);
+                    SE_RETURN_IF_STOPPED;
+                }
 
                 // set next incoming edge
                 tASSERT(best->Other());
@@ -408,7 +419,10 @@ rerun:
                     w = in->GetWall();
 
                     if (w)
+                    {
                         PassEdge(w,time,bestRRatio,0);
+                        SE_RETURN_IF_STOPPED;
+                    }
                 }
 
                 // switch to the next face
@@ -433,6 +447,7 @@ rerun:
         {
             eTempEdgePassing const & passing = (*currentTempCollision).second;
             PassEdge( passing.wall, TIME( (*currentTempCollision).first ), passing.ratio, 0 );
+            SE_RETURN_IF_STOPPED;
             ++ currentTempCollision;
         }
     }

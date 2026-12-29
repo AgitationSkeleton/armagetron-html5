@@ -10,7 +10,7 @@
 //
 //   h5.touch    auto | on | off        Touch controls: on touch screens, always, off
 //   h5.orient   auto | portrait | landscape
-//                                      Touch layout: follow the phone, or keep one
+//                                      Orientation: turn with the phone, or keep one
 //   h5.tscheme  halves | buttons | swipe | pad
 //                                      Steering: each half of the screen / only the
 //                                      round buttons / swipe / a cross

@@ -34,6 +34,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <math.h>
 #include "rGL.h"
 #include "rDisplayList.h"
+#ifdef AA_WEB_CLIENT
+#include <vector>
+#endif
 
 class Vec3{
 public:
@@ -82,6 +85,13 @@ public:
 #ifdef AA_WEB_CLIENT
     // Model-space up lets spinning wheels keep a stationary overhead light.
     void Render(Vec3 const *up);
+private:
+    // The browser's model path (rModel.cpp, RenderWebArrays): the triangles
+    // unrolled once into one interleaved array, recoloured for the light each call.
+    struct WebVertex { float p[3]; float t[2]; float c[4]; };
+    std::vector<WebVertex> webVerts_;
+    std::vector<Vec3> webNormals_;
+    void RenderWebArrays(Vec3 const &up);
 #endif
 };
 

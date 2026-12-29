@@ -36,10 +36,17 @@ void gSensor::PassEdge(const eWall *ww,REAL time,REAL a,int r){
     if (!ww)
         return;
 
+#ifdef AA_WEB_CLIENT
+    // eSensor::PassEdge sets finished_ where it used to throw; finished_ stays
+    // set, which is the rethrow at the end of this block.
+    eSensor::PassEdge(ww,time,a,r);
+    if ( finished_ )
+#else
     try{
         eSensor::PassEdge(ww,time,a,r);
     }
     catch( eSensorFinished & e )
+#endif
     {
         const gPlayerWall *w=dynamic_cast<const gPlayerWall*>(ww);
         if (w)
@@ -64,7 +71,9 @@ void gSensor::PassEdge(const eWall *ww,REAL time,REAL a,int r){
         else if (dynamic_cast<const gWallRim*>(ww))
             type=gSENSOR_RIM;
 
+#ifndef AA_WEB_CLIENT
         throw;
+#endif
     }
 }
 

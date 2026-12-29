@@ -429,6 +429,12 @@ class Sensor: public gSensor
 
         virtual void PassEdge(const eWall *ww,REAL time,REAL a,int r)
         {
+#ifdef AA_WEB_CLIENT
+            // finished_ set = the ray stopped; clearing it is swallowing the throw
+            gSensor::PassEdge(ww,time,a,r);
+            if ( finished_ && !DoExtraDetectionStuff() )
+                finished_ = false;
+#else
             try{
                 gSensor::PassEdge(ww,time,a,r);
             }
@@ -437,6 +443,7 @@ class Sensor: public gSensor
                 if ( DoExtraDetectionStuff() )
                     throw;
             }
+#endif
         }
 
         bool DoExtraDetectionStuff()

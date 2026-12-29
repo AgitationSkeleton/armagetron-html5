@@ -5,6 +5,12 @@ workflow (`.github/workflows/release.yml`) puts only the section whose
 heading matches the tag's version on the GitHub release, so add a section
 here before tagging.
 
+## 0.4.7
+
+- Much faster on phones: the lightcycles are drawn in one go instead of point by point, and the wall sensing that every cycle and bot does each frame no longer takes a slow path in the browser. On a CPU slowed to phone speed this cut the game's work per frame by more than five times.
+- A frame that runs a little long no longer waits for the next screen refresh, so a phone that can't quite keep 60 fps no longer drops straight to 30.
+- Settings › Touch › **Orientation** (formerly "Layout"): Always landscape or Always portrait. The Android app locks the screen that way; in a phone browser the game goes full screen so the lock can hold. iPhones can't lock a web page, so there the setting only picks the layout.
+
 ## 0.4.6
 
 - Split screen is laid out like ShareDoom's: choose how many players, then for each player a controller (gamepad, keyboard layout or touch screen), a name and a colour, then the match settings, then the views.

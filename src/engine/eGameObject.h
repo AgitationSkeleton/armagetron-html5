@@ -143,6 +143,15 @@ public:
     // what happens if we pass eWall w? (at position e->p[0]*a + e->p[1]*(1-a) )
     virtual void PassEdge( const eWall *w,REAL time,REAL a,int recursion=1 );
 
+#ifdef AA_WEB_CLIENT
+    // True once a sensor's ray has stopped at its wall (eSensor sets it where it
+    // used to throw eSensorFinished): Move() then returns straight after that
+    // PassEdge, exactly where the throw used to leave it. A throw costs a trip
+    // through JavaScript under Emscripten's -fexceptions, and sensors stop at a
+    // wall many times a frame (every bot's and cycle's look-ahead).
+    virtual bool MoveStopped() const { return false; }
+#endif
+
     // what length multiplicator does driving along the given wall get when it is the given distance away?
     virtual REAL PathfindingModifier( const eWall *w ) const { return 1 ;}
 

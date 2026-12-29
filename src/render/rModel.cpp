@@ -333,6 +333,21 @@ void rModel::Render(Vec3 const *up){
         // the browser build (eCompat.cpp's glGenLists returns 0, so
         // displayList_.Call() is always false), so no branch here ever gets to
         // reuse compiled geometry.
+#ifdef AA_WEB_CLIENT
+        // THE BROWSER DRAWS A LIT MODEL FROM ONE ARRAY. The immediate-mode loop
+        // below costs three calls out of wasm into libglemu.js per vertex (each
+        // through an invoke_ trampoline, since -fexceptions wraps calls made
+        // where a destructor must run), and on a phone the cycles' models were
+        // about half the frame. RenderWebArrays draws the same triangles, in the
+        // same order, with the same per-vertex light, as one glDrawArrays from an
+        // interleaved client array -- the layout the emulation uploads as it is
+        // (prepareClientAttributes' fast case), unlike the indexed path above.
+        if ( up && modelFaces.Len() > 0 && modelTexFaces.Len() == modelFaces.Len() && normals.Len() > 0 )
+        {
+            RenderWebArrays( *up );
+            return;
+        }
+#endif
 #ifdef __EMSCRIPTEN__
         bool const useDrawElements = false;
 #else
@@ -422,6 +437,59 @@ void rModel::Render(Vec3 const *up){
         glDisableClientState(GL_VERTEX_ARRAY);
         glDisableClientState(GL_NORMAL_ARRAY);
     }
+}
+#endif
+
+#ifdef AA_WEB_CLIENT
+void rModel::RenderWebArrays(Vec3 const &up)
+{
+    int const n = modelFaces.Len() * 3;
+    if ( (int)webVerts_.size() != n )
+    {
+        // unrolled in the immediate-mode loop's order: faces last to first
+        webVerts_.resize( n );
+        webNormals_.resize( n );
+        int k = 0;
+        for(int i=modelFaces.Len()-1;i>=0;i--)
+        {
+            for(int j=0;j<=2;j++,k++)
+            {
+                WebVertex & v = webVerts_[k];
+                Vec3 const & p = vertices(modelFaces(i).A[j]);
+                Vec3 const & t = texVert(modelTexFaces(i).A[j]);
+                v.p[0] = p.x[0]; v.p[1] = p.x[1]; v.p[2] = p.x[2];
+                v.t[0] = t.x[0]; v.t[1] = t.x[1];
+                v.c[3] = 1;
+                webNormals_[k] = normals(modelFaces(i).A[j]);
+            }
+        }
+    }
+
+    // the light, as the immediate-mode loop computes it
+    for(int k=0;k<n;k++)
+    {
+        Vec3 const & normal = webNormals_[k];
+        REAL elevation = normal.x[0]*up.x[0] + normal.x[1]*up.x[1] + normal.x[2]*up.x[2];
+        REAL light = .57f + .48f*elevation;
+        if (light > 1) light = 1;
+        REAL spec = elevation > .78f ? (elevation-.78f)*4 : 0;
+        REAL blue = light + .09f*(1-light);
+        float * c = webVerts_[k].c;
+        c[0] = light; c[1] = light+.04f*(1-light); c[2] = blue+spec*.02f;
+    }
+
+    glEnable(GL_CULL_FACE);
+    glVertexPointer(3, GL_FLOAT, sizeof(WebVertex), webVerts_[0].p);
+    glTexCoordPointer(2, GL_FLOAT, sizeof(WebVertex), webVerts_[0].t);
+    glColorPointer(4, GL_FLOAT, sizeof(WebVertex), webVerts_[0].c);
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    glEnableClientState(GL_COLOR_ARRAY);
+    glDrawArrays(GL_TRIANGLES, 0, n);
+    glDisableClientState(GL_COLOR_ARRAY);
+    glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    glDisableClientState(GL_VERTEX_ARRAY);
+    glDisable(GL_CULL_FACE);
 }
 #endif
 

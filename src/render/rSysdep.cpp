@@ -675,11 +675,26 @@ static tConfItem<int> sr_maxFPSConf("MAX_FPS", sr_maxFPS,
 // the yield waits for the next animation frame instead, skipping refreshes to stay near
 // MAX_FPS (60: every frame at 60 or 90 Hz, every other at 120), and sr_LimitFPS stands aside for
 // that frame. If no animation frame comes (a hidden page), it goes on after 250 ms anyway.
+//
+// A LATE FRAME DOES NOT WAIT FOR ANOTHER REFRESH (Android report, 2026-12: "maybe 30 fps").
+// A frame whose work took longer than the MAX_FPS interval has already missed the refresh it
+// was aiming for; waiting for the next one held a phone that needed 17-33 ms a frame at exactly
+// 30 fps on a 60 Hz screen. Such a frame only yields (a message-channel task, so the browser
+// can still composite) and the next one starts at once; a frame that is on time waits for the
+// refresh as before. The picture is never half drawn: the game draws off screen and shows the
+// frame at the swap (-sOFFSCREEN_FRAMEBUFFER), so a composite between frames shows a whole one.
 EM_JS( int, sr_WebPaceRaf, (), { return Module['aaPaceRaf'] ? 1 : 0; } );
 EM_ASYNC_JS( void, sr_WebWaitFrame, ( double minMs ), {
     await new Promise((resolve) => {
         let done = false;
         const finish = (now) => { if (done) return; done = true; Module['aaFrameAt'] = now || performance.now(); resolve(); };
+        const last = Module['aaFrameAt'] || 0;
+        if (minMs > 0 && last && performance.now() - last >= minMs && document.visibilityState !== 'hidden') {
+            const ch = Module['aaYieldChannel'] || (Module['aaYieldChannel'] = new MessageChannel());
+            ch.port1.onmessage = () => finish(0);
+            ch.port2.postMessage(0);
+            return;
+        }
         const tick = (now) => {
             if (done) return;
             if (now - (Module['aaFrameAt'] || 0) >= minMs - 6) finish(now); else requestAnimationFrame(tick);

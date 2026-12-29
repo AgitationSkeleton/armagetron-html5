@@ -55,6 +55,12 @@ public:
     inline REAL GetInverseSpeed( void ) const;	//!< Gets the inverse speed of the sensor
     inline eSensor const & GetInverseSpeed( REAL & inverseSpeed ) const;	//!< Gets the inverse speed of the sensor
     eGameObject const * GetOwner() const { return owned; } //!< Returns the gameobject owning this sensor
+#ifdef AA_WEB_CLIENT
+    // Set where eSensorFinished used to be thrown, cleared by detect(); see
+    // eGameObject::MoveStopped. Subclasses that caught the exception test it instead.
+    bool finished_;
+    virtual bool MoveStopped() const { return finished_; }
+#endif
 protected:
     tCHECKED_PTR(eGameObject) owned;
 private:

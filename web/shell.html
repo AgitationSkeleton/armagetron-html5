@@ -932,7 +932,7 @@
       <label>Spectator text <select id="h5spectext"><option value="hide">Hidden</option><option value="show">Shown</option></select></label>
       <h3 class="h5-group h5-touchset">Touch</h3>
       <label class="h5-touchset">Touch controls <select id="h5touch" data-touch="touch"><option value="auto">On touch screens</option><option value="on">Always</option><option value="off">Off</option></select></label>
-      <label class="h5-touchset">Layout <select id="h5orient" data-touch="orient"><option value="auto">Follow the phone</option><option value="portrait">Always portrait</option><option value="landscape">Always landscape</option></select></label>
+      <label class="h5-touchset">Orientation <select id="h5orient" data-touch="orient"><option value="auto">Turn with the phone</option><option value="portrait">Always portrait</option><option value="landscape">Always landscape</option></select></label>
       <label class="h5-touchset">Steering <select id="h5tscheme" data-touch="tscheme"><option value="halves">Screen halves</option><option value="buttons">Buttons only</option><option value="swipe">Swipe</option><option value="pad">Pad</option></select></label>
       <label class="h5-touchset">Brake button <select id="h5tbrake" data-touch="tbrake"><option value="on">On</option><option value="off">Off</option></select></label>
       <label class="h5-touchset">Button size <select id="h5tsize" data-touch="tsize"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
@@ -1603,7 +1603,7 @@
       });
     }
     // GAME BOY = a touch device held upright -- or told to be, by ?layout=
-    // portrait or Settings > Touch layout; landscape is the full layout. A
+    // portrait or Settings > Touch > Orientation; landscape is the full layout. A
     // desktop never gets the Game Boy whatever its window shape or parameter.
     //
     // THE LAYOUT FOLLOWS THE PHONE. Armagetron_HTML5 first decided once (M9:
@@ -1618,7 +1618,7 @@
     //
     // A browser can hold an orientation only in full screen
     // (screen.orientation.lock), the Android app always (AAOrientation,
-    // MainActivity.java); both are asked when Settings > Touch layout picks one.
+    // MainActivity.java); both are asked when Settings > Touch > Orientation picks one.
     const urlLayout = (() => { try { return AALayout.layoutParam(location.search); } catch (e) { return null; } })();
     const layoutParam = () => AATouchPrefs.layout(touchPrefs, urlLayout);
     // (a touch split-screen match holds its own way round while it lasts:
@@ -1636,6 +1636,27 @@
         if (p && p.catch) p.catch(() => {});
       } catch (e) { /* not allowed here */ }
     };
+    // A BROWSER HOLDS AN ORIENTATION ONLY IN FULL SCREEN, so a visitor who chose
+    // Settings > Touch > Orientation: Always landscape (or portrait) gets full
+    // screen from that choice and from each tap on a menu button after it -- the
+    // page still never goes full screen on its own (see "no Fullscreen API code"
+    // above): only this setting asks for it. The Android app holds the
+    // orientation without full screen (AAOrientation), and iPhones have no full
+    // screen for a page, so neither is asked.
+    const fullscreenForHold = () => {
+      try {
+        const o = layoutParam();
+        if (splitHold || !touchOn || (o !== 'portrait' && o !== 'landscape')) return;
+        if (window.AAOrientation || document.fullscreenElement) return;
+        const el = document.documentElement;
+        if (!el.requestFullscreen) return;
+        const p = el.requestFullscreen({ navigationUI: 'hide' });
+        if (p && p.catch) p.catch(() => {});
+      } catch (e) { /* not allowed here */ }
+    };
+    document.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('#h5shell [data-act]')) fullscreenForHold();
+    }, true);
     const decideGameboy = () =>
       AALayout.decideGameboy(touchOn, layoutParam(), viewportIsPortrait());
     let gameboy = false;
@@ -2117,6 +2138,7 @@
           console.log('[TOUCH] enabled=' + touchOn + ' (setting: ' + touchPrefs.touch + ')');
         }
         applyLayoutDecision('touch settings');
+        if (touchPrefs.orient !== oldLayout) fullscreenForHold();   // the choice itself is the tap
         holdOrientation();
         if (touchPrefs.orient !== oldLayout || touchOn !== oldOn) reshapeAfterTurn();
         console.log('[TOUCH] settings ' + JSON.stringify(touchPrefs));

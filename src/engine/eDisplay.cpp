@@ -335,7 +335,11 @@ public:
         // adapt zNear and be done
         if( AdaptZNear( zNear_, w, camera_ ) )
         {
+#ifdef AA_WEB_CLIENT
+            finished_ = true;
+#else
             throw eSensorFinished();
+#endif
         }
     }
 private:
